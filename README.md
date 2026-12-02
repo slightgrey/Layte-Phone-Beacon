@@ -20,7 +20,8 @@ Built by **Vincent Layte** ([GitHub](https://github.com/slightgrey/) · [Website
 - **Works while asleep:** phones are found and rung even with the screen off and the phone locked.
 - **Low battery alert:** when a phone with Beacon ON drops to its alert level and isn't charging, every other phone with Beacon ON shows *"Mia's phone is at 10%. Please charge Mia's phone."* Each phone can switch this on or off and choose the level (5%, 10%, 15%, 20% or 25%; 10% by default). It's sent once, and again only after the phone has been charged.
 - **Wi-Fi or hotspot:** works on home Wi-Fi (including mesh systems in access-point mode) or when one phone hosts a hotspot for the others.
-- No accounts, no internet, no tracking. Phones only talk to each other on your own network.
+- **Built-in updates** (from v1.5): the phone and desktop apps check this repo's releases and update with one tap. The download is checked against GitHub's SHA-256, and Android only accepts updates signed with the same key. You can switch the automatic check off.
+- No accounts, no tracking. Phones only talk to each other on your own network; the internet is used only to check for updates.
 
 ## Desktop app (Windows)
 Layte Beacon also runs on a Windows PC, so you can keep an eye on the family's phones from your desk:
