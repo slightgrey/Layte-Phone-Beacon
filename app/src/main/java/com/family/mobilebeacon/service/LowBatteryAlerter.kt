@@ -10,6 +10,7 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.family.mobilebeacon.data.Settings
 import com.family.mobilebeacon.net.BeaconScanner
+import com.family.mobilebeacon.net.NetUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -77,7 +78,12 @@ class LowBatteryAlerter(
             .apply { acquire(ATTEMPTS * (SEARCH_MS + RETRY_DELAY_MS) + 30_000) }
         try {
             repeat(ATTEMPTS) { attempt ->
-                val scanner = BeaconScanner(context, selfId, selfName)
+                val scanner = BeaconScanner(
+                    networks = { NetUtils.localNetworks(context) },
+                    selfId = selfId,
+                    selfName = selfName,
+                    log = { Log.d(TAG, it) },
+                )
                 scanner.start(scope)
                 delay(SEARCH_MS)
                 val targets = scanner.beacons.value

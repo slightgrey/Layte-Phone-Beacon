@@ -1,0 +1,324 @@
+package com.family.mobilebeacon.desktop
+
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.family.mobilebeacon.net.FoundBeacon
+import kotlinx.coroutines.delay
+import java.time.format.DateTimeFormatter
+
+private val Blue = Color(0xFF1E6FD9)
+private val Amber = Color(0xFFFFB300)
+
+@Composable
+fun BeaconTheme(content: @Composable () -> Unit) {
+    val colors = if (isSystemInDarkTheme()) {
+        darkColorScheme(primary = Color(0xFF9CC3FF), secondary = Color(0xFF4DB6AC))
+    } else {
+        lightColorScheme(primary = Blue, secondary = Color(0xFF00897B))
+    }
+    MaterialTheme(colorScheme = colors) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, content = content)
+    }
+}
+
+@Composable
+fun MainScreen(controller: BeaconController) {
+    val beacons by controller.beacons.collectAsState()
+    val status by controller.ringStatus.collectAsState()
+    val alerts by controller.alerts.collectAsState()
+    val now by produceState(System.currentTimeMillis()) {
+        while (true) {
+            delay(1_000)
+            value = System.currentTimeMillis()
+        }
+    }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Header(controller)
+        if (alerts.isNotEmpty()) AlertsCard(alerts, onDismiss = controller::dismissAlerts)
+
+        if (beacons.isEmpty()) {
+            EmptyState()
+        } else {
+            for (beacon in beacons) {
+                BeaconRow(
+                    beacon = beacon,
+                    status = status[beacon.id] ?: RingStatus.Idle,
+                    network = controller.networkOf(beacon)?.label,
+                    secondsAgo = ((now - beacon.lastSeenMs) / 1000).coerceAtLeast(0),
+                    onRing = { controller.ring(beacon) },
+                    onStop = { controller.stopRing(beacon) },
+                )
+            }
+        }
+
+        ThisPcCard(controller)
+    }
+}
+
+@Composable
+private fun Header(controller: BeaconController) {
+    val networks by controller.networks.collectAsState()
+    val selected by controller.selectedNetwork.collectAsState()
+    val listening by controller.listening.collectAsState()
+    val firewallAllowed by controller.firewallAllowed.collectAsState()
+    var menuOpen by remember { mutableStateOf(false) }
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Layte Beacon", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text(
+                "Phones on your network with Beacon ON",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        OutlinedButton(onClick = controller::refresh) { Text("Refresh") }
+    }
+
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Search on:", style = MaterialTheme.typography.labelLarge)
+        Box {
+            val current = networks.firstOrNull { it.name == selected }?.label
+                ?: if (selected.isEmpty()) "All networks (${networks.size})" else "Not connected"
+            OutlinedButton(onClick = { menuOpen = true }) { Text("$current  ▾") }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(
+                    text = { Text("All networks") },
+                    onClick = { controller.selectNetwork(""); menuOpen = false },
+                )
+                for (net in networks) {
+                    DropdownMenuItem(
+                        text = { Text(net.label) },
+                        onClick = { controller.selectNetwork(net.name); menuOpen = false },
+                    )
+                }
+            }
+        }
+    }
+    if (networks.isEmpty()) {
+        Text(
+            "This PC isn't on any network. Connect Ethernet or Wi-Fi to the same network as the phones.",
+            color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+    if (!firewallAllowed) {
+        Card(
+            Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            ),
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Phones can't reach this PC yet", fontWeight = FontWeight.Bold)
+                Text(
+                    "Windows Firewall is blocking them, so this PC won't get low-battery alerts and won't " +
+                        "show up on the phones. Allowing it needs admin rights once (only UDP port 45454, " +
+                        "only on Private networks).",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Button(onClick = controller::allowThroughFirewall) { Text("Allow in firewall") }
+            }
+        }
+    }
+    Text(
+        when (listening) {
+            true -> "● Listening for low-battery alerts from phones."
+            false -> "● Can't listen for alerts: UDP port 45454 is busy. Is another copy of Layte Beacon running?"
+            null -> "● Starting…"
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = if (listening == false) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun AlertsCard(alerts: List<BatteryAlert>, onDismiss: () -> Unit) {
+    val timeFormat = remember { DateTimeFormatter.ofPattern("h:mm a") }
+    Card(
+        Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = Amber, contentColor = Color.Black),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("🪫  Low battery", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                TextButton(onClick = onDismiss) { Text("Dismiss", color = Color.Black) }
+            }
+            for (alert in alerts.take(5)) {
+                Text("${alert.time.format(timeFormat)}  ·  ${alert.name} is at ${alert.level}%. Please charge ${alert.name}.")
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyState() {
+    Card(Modifier.fillMaxWidth()) {
+        Column(
+            Modifier.fillMaxWidth().padding(32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            CircularProgressIndicator()
+            Text("Searching…", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "No phones found yet. Make sure they have Beacon switched ON and are on the same network as " +
+                    "this PC (Ethernet or Wi-Fi). If Windows asked about the firewall, choose Allow.",
+                textAlign = TextAlign.Center,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun BeaconRow(
+    beacon: FoundBeacon,
+    status: RingStatus,
+    network: String?,
+    secondsAgo: Long,
+    onRing: () -> Unit,
+    onStop: () -> Unit,
+) {
+    Card(Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (beacon.canRing) "📱" else "💻", fontSize = 28.sp)
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(beacon.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                val details = buildList {
+                    if (beacon.model.isNotBlank() && beacon.model != beacon.name) add(beacon.model)
+                    if (network != null) add("via $network")
+                    add(if (secondsAgo <= 3) "just now" else "${secondsAgo}s ago")
+                }.joinToString("  ·  ")
+                Text(details, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (beacon.battery >= 0) BatteryBar(beacon.battery)
+                when (status) {
+                    RingStatus.Ringing -> Text("Ringing now…", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
+                    RingStatus.Failed -> Text("No answer, try again", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    else -> Unit
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            when {
+                !beacon.canRing -> Text("Computer", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                status == RingStatus.Sending -> CircularProgressIndicator(Modifier.size(32.dp))
+                status == RingStatus.Ringing -> Button(
+                    onClick = onStop,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                ) { Text("Stop") }
+                else -> Button(onClick = onRing) { Text("Ring") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BatteryBar(level: Int) {
+    val color = when {
+        level <= 15 -> Color(0xFFD32F2F)
+        level <= 30 -> Amber
+        else -> Color(0xFF43A047)
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LinearProgressIndicator(
+            progress = { level / 100f },
+            modifier = Modifier.width(120.dp).height(8.dp),
+            color = color,
+            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+            gapSize = 0.dp,            // a plain solid bar, not Material 3's split style
+            drawStopIndicator = {},
+        )
+        Text("$level%", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun ThisPcCard(controller: BeaconController) {
+    val name by controller.name.collectAsState()
+    var text by remember(name) { mutableStateOf(name) }
+    var autostart by remember { mutableStateOf(Autostart.isEnabled()) }
+
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("This PC", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Phones with Beacon ON send their low-battery alerts here too. This is the name they see:",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.take(40) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                Button(onClick = { controller.rename(text) }, enabled = text.isNotBlank() && text.trim() != name) {
+                    Text("Save")
+                }
+            }
+            if (Autostart.supported) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = autostart, onCheckedChange = {
+                        Autostart.setEnabled(it)
+                        autostart = Autostart.isEnabled()
+                    })
+                    Text("Start with Windows (in the tray)")
+                }
+            }
+            Text(
+                "Closing this window keeps Layte Beacon running in the system tray. Use Quit in the tray menu to exit.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}

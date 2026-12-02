@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.family.mobilebeacon.net.FoundBeacon
@@ -107,12 +108,17 @@ private fun EmptyState(modifier: Modifier) {
 private fun BeaconRow(beacon: FoundBeacon, status: RingStatus, onRing: () -> Unit, onStop: () -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.Phone, contentDescription = null, modifier = Modifier.size(32.dp))
+            if (beacon.canRing) {
+                Icon(Icons.Filled.Phone, contentDescription = null, modifier = Modifier.size(32.dp))
+            } else {
+                Text("💻", fontSize = 26.sp, modifier = Modifier.size(32.dp), textAlign = TextAlign.Center)
+            }
             Spacer(Modifier.size(16.dp))
             Column(Modifier.weight(1f)) {
                 Text(beacon.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 val details = buildList {
                     if (beacon.model.isNotBlank() && beacon.model != beacon.name) add(beacon.model)
+                    if (!beacon.canRing) add("Computer")
                     if (beacon.battery >= 0) add("Battery ${beacon.battery}%")
                 }.joinToString(" · ")
                 if (details.isNotEmpty()) {
@@ -124,9 +130,14 @@ private fun BeaconRow(beacon: FoundBeacon, status: RingStatus, onRing: () -> Uni
                     else -> Unit
                 }
             }
-            when (status) {
-                RingStatus.Sending -> CircularProgressIndicator(Modifier.size(32.dp))
-                RingStatus.Ringing -> Button(
+            when {
+                !beacon.canRing -> Text(
+                    "Gets alerts",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                status == RingStatus.Sending -> CircularProgressIndicator(Modifier.size(32.dp))
+                status == RingStatus.Ringing -> Button(
                     onClick = onStop,
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                 ) { Text("Stop") }

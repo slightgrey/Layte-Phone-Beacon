@@ -2,6 +2,7 @@ package com.family.mobilebeacon.net
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProtocolTest {
@@ -58,5 +59,36 @@ class ProtocolTest {
 
     @Test fun oversizedPacketIsIgnored() {
         assertNull(Protocol.decode(ByteArray(Protocol.MAX_PACKET + 1)))
+    }
+
+    // ---- Compatibility with phones already running v1.0-1.3 (org.json wire format) -------
+
+    @Test fun readsHereFromOlderPhonesWithoutKind() {
+        val old = """{"app":"mobilebeacon","v":1,"t":"here","id":"p1","name":"Mia's phone","model":"Pixel","battery":42}"""
+        assertEquals(Message.Here("p1", "Mia's phone", "Pixel", 42, Message.KIND_PHONE), Protocol.decode(old.toByteArray()))
+    }
+
+    @Test fun readsBatteryAlertFromOlderPhones() {
+        val old = """{"app":"mobilebeacon","v":1,"t":"battery","msg":"m9","from":"p1","fromName":"Mia's phone","level":10}"""
+        assertEquals(Message.BatteryLow("m9", "p1", "Mia's phone", 10), Protocol.decode(old.toByteArray()))
+    }
+
+    @Test fun writesTheSameKeysOlderPhonesRead() {
+        val json = String(Protocol.encode(Message.Ring("m1", "pc", "Dad's PC")))
+        listOf("\"app\":\"mobilebeacon\"", "\"v\":1", "\"t\":\"ring\"", "\"msg\":\"m1\"", "\"from\":\"pc\"", "\"fromName\":\"Dad's PC\"")
+            .forEach { assertTrue("missing $it in $json", it in json) }
+    }
+
+    @Test fun desktopKindRoundTrips() {
+        val m = Message.Here("pc1", "Dad's PC", "Windows", -1, Message.KIND_DESKTOP)
+        assertEquals(m, roundTrip(m))
+    }
+
+    @Test fun nullAndWrongTypesAreRejectedNotCrashing() {
+        listOf(
+            """{"app":"mobilebeacon","t":"discover","from":null}""",
+            """{"app":"mobilebeacon","t":"battery","msg":"m","from":"x","level":"lots"}""",
+            """{"app":"mobilebeacon","t":{"nested":true}}""",
+        ).forEach { assertNull(it, Protocol.decode(it.toByteArray())) }
     }
 }

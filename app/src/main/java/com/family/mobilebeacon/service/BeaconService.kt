@@ -64,6 +64,7 @@ class BeaconService : Service() {
             onRing = { from -> scope.launch { startRinging(from) } },
             onStop = { scope.launch { ringer.stop() } },
             onBatteryLow = { fromId, fromName, level -> scope.launch { showBatteryAlert(fromId, fromName, level) } },
+            log = { Log.i("BeaconResponder", it) },
         )
         batteryAlerter = LowBatteryAlerter(
             context = this,

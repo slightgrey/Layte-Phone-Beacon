@@ -1,0 +1,43 @@
+package com.family.mobilebeacon.desktop
+
+import java.util.UUID
+import java.util.prefs.Preferences
+
+/** Per-user settings, stored by Java in the Windows registry under HKCU\Software\JavaSoft\Prefs. */
+class DesktopSettings {
+    private val prefs = Preferences.userRoot().node("com/family/mobilebeacon/desktop")
+
+    /** Stable id of this PC in the beacon network. */
+    val deviceId: String = prefs.get(KEY_ID, null) ?: UUID.randomUUID().toString().also {
+        prefs.put(KEY_ID, it)
+        prefs.flush()
+    }
+
+    /** The name phones see for this PC. */
+    var name: String
+        get() = prefs.get(KEY_NAME, DEFAULT_NAME).ifBlank { DEFAULT_NAME }
+        set(value) = save { prefs.put(KEY_NAME, value.trim().take(40).ifBlank { DEFAULT_NAME }) }
+
+    /** Interface name to search on, or "" for all networks. */
+    var network: String
+        get() = prefs.get(KEY_NETWORK, "")
+        set(value) = save { prefs.put(KEY_NETWORK, value) }
+
+    /** Whether the "still running in the tray" tip was already shown. */
+    var trayTipShown: Boolean
+        get() = prefs.getBoolean(KEY_TRAY_TIP, false)
+        set(value) = save { prefs.putBoolean(KEY_TRAY_TIP, value) }
+
+    private inline fun save(block: () -> Unit) {
+        block()
+        runCatching { prefs.flush() }
+    }
+
+    private companion object {
+        const val DEFAULT_NAME = "Family PC"
+        const val KEY_ID = "device_id"
+        const val KEY_NAME = "name"
+        const val KEY_NETWORK = "network"
+        const val KEY_TRAY_TIP = "tray_tip_shown"
+    }
+}

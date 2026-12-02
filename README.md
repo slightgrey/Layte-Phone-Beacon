@@ -2,7 +2,7 @@
 
 An **Android app** that rings a misplaced phone from any other phone on the same Wi-Fi network or phone hotspot. No internet, account or server is needed.
 
-**Platform:** Android 8.0 or newer · **Built with:** Kotlin and Jetpack Compose · **Download:** [latest APK](https://github.com/slightgrey/Layte-Phone-Beacon/releases/latest)
+**Platforms:** Android 8.0 or newer, plus a Windows desktop app · **Built with:** Kotlin, Jetpack Compose and Compose Multiplatform · **Download:** [latest APK](https://github.com/slightgrey/Layte-Phone-Beacon/releases/latest)
 
 Built by **Vincent Layte** ([GitHub](https://github.com/slightgrey/) · [Website](https://vincelayte.me/) · [Blog](https://blog.vincelayte.me/)). My children put their phones down anywhere and then can't find them, so with one tap any phone in the house can make a lost phone ring loudly, even when it's on silent.
 
@@ -22,11 +22,23 @@ Built by **Vincent Layte** ([GitHub](https://github.com/slightgrey/) · [Website
 - **Wi-Fi or hotspot:** works on home Wi-Fi (including mesh systems in access-point mode) or when one phone hosts a hotspot for the others.
 - No accounts, no internet, no tracking. Phones only talk to each other on your own network.
 
+## Desktop app (Windows)
+Layte Beacon also runs on a Windows PC, so you can keep an eye on the family's phones from your desk:
+- A live list of every phone with Beacon ON: name, model, battery level, and which network it's on. **Ring** and **Stop** buttons work just like the phone app.
+- **Low-battery alerts** from phones pop up as Windows notifications.
+- It searches **every network the PC is on at once**, e.g. Ethernet to the main router *and* Wi-Fi to a mesh/second router, skipping virtual adapters (Hyper-V, VPNs). You can pick one network instead.
+- Lives in the **system tray** (closing the window keeps it listening) and can **start with Windows**.
+- Phones (v1.4+) list the PC as "💻 Computer" and don't offer to ring it.
+
+Install `LayteBeacon-<version>.msi` from the [latest release](https://github.com/slightgrey/Layte-Phone-Beacon/releases/latest). It installs for your user only, no admin needed. On first start, if the app shows **"Phones can't reach this PC yet"**, click **Allow in firewall**: this adds a Windows Firewall rule for UDP port 45454 on Private networks only (one admin prompt). Make sure your home network is set to **Private** in Windows.
+
 ## Build
 Open this folder in Android Studio, or from a terminal run:
 ```
-gradlew assembleRelease        # → app/build/outputs/apk/release/app-release.apk
-gradlew testDebugUnitTest      # protocol unit tests
+gradlew :app:assembleRelease     # Android → app/build/outputs/apk/release/app-release.apk
+gradlew :desktop:run             # run the desktop app
+gradlew :desktop:packageMsi      # Windows installer → desktop/build/compose/binaries/main/msi/
+gradlew :shared:test             # protocol and network unit tests
 ```
 Official releases are signed with a private release key that is not in this repo. Without that key, `assembleRelease` signs with your local debug key, which works fine for your own phones. To use your own key, point the build at a properties file (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) with `-PlayteBeaconSigning=path` or the `LAYTE_BEACON_SIGNING` environment variable.
 
@@ -38,6 +50,11 @@ Official releases are signed with a private release key that is not in this repo
 1. Open Layte Beacon, set a **name** (e.g. "Mia's phone") and switch the beacon **ON**.
 2. Work through the **Setup** card: allow notifications, allow full-screen alerts, set the battery setting to **Don't restrict**.
 3. On Samsung, Xiaomi, OPPO, vivo or Huawei phones, also follow the auto-start / background hint shown in the card. Otherwise the phone may stop listening after a while.
+
+## Project layout
+- `app/`: Android app
+- `desktop/`: Windows desktop app (Compose Multiplatform)
+- `shared/`: wire protocol, search and responder, used by both
 
 ## How it works
 Plain UDP on port **45454** on the local network:

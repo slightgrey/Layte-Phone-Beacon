@@ -1,6 +1,7 @@
 package com.family.mobilebeacon.ui
 
 import android.app.Application
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.family.mobilebeacon.data.Settings
@@ -36,7 +37,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val setupDismissed: StateFlow<Boolean> = settings.setupDismissed.stateIn(viewModelScope, SharingStarted.Eagerly, false)
     val serviceRunning: StateFlow<Boolean> = BeaconService.running
 
-    private val scanner = BeaconScanner(app, selfId = { settings.deviceId() }, selfName = { settings.name.first() })
+    private val scanner = BeaconScanner(
+        networks = { NetUtils.localNetworks(app) },
+        selfId = { settings.deviceId() },
+        selfName = { settings.name.first() },
+        log = { Log.d("BeaconScanner", it) },
+    )
     val beacons: StateFlow<List<FoundBeacon>> = scanner.beacons
 
     private val _ringStatus = MutableStateFlow<Map<String, RingStatus>>(emptyMap())
@@ -46,7 +52,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** e.g. "Wi-Fi 192.168.1.4 · Hotspot 10.42.0.1", or null when on no local network. */
     fun networkSummary(): String? =
         NetUtils.localNetworks(getApplication())
-            .filter { it.kind != LocalNet.Kind.OTHER }
+            .filter { it.kind == LocalNet.Kind.WIFI || it.kind == LocalNet.Kind.HOTSPOT }
             .joinToString(" · ") {
                 val label = if (it.kind == LocalNet.Kind.WIFI) "Wi-Fi" else "Hotspot"
                 "$label ${it.address.hostAddress}"

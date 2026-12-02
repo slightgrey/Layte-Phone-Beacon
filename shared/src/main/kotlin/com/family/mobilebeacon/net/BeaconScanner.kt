@@ -1,7 +1,5 @@
 package com.family.mobilebeacon.net
 
-import android.content.Context
-import android.util.Log
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,10 +18,11 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.PortUnreachableException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
-/** A phone that answered our search. */
+/** A device that answered our search. */
 data class FoundBeacon(
     val id: String,
     val name: String,
@@ -31,18 +30,27 @@ data class FoundBeacon(
     val battery: Int,
     val address: InetAddress,
     val lastSeenMs: Long,
-)
+    val kind: String = Message.KIND_PHONE,
+) {
+    /** Desktops listen for alerts but can't ring. */
+    val canRing: Boolean get() = kind != Message.KIND_DESKTOP
+}
 
 /**
- * The searching half: while running, broadcasts DISCOVER every [DISCOVER_INTERVAL_MS]
- * and keeps a live list of beacons that reply. Also sends RING / STOP with ack + retry.
+ * The searching half: while running, sends DISCOVER every [DISCOVER_INTERVAL_MS] and keeps a
+ * live list of beacons that reply. Also sends RING / STOP / battery alerts with ack + retry.
+ *
+ * @param networks the local networks to search, re-read before every round, so adapters that
+ *   come and go (or a network filter chosen by the user) take effect straight away.
  */
 class BeaconScanner(
-    context: Context,
+    private val networks: () -> List<LocalNet>,
     private val selfId: suspend () -> String,
     private val selfName: suspend () -> String,
+    private val log: (String) -> Unit = {},
+    /** How long a beacon stays listed after its last reply. Longer = steadier on flaky Wi-Fi. */
+    private val staleAfterMs: Long = STALE_AFTER_MS,
 ) {
-    private val appContext = context.applicationContext
     private val _beacons = MutableStateFlow<List<FoundBeacon>>(emptyList())
     val beacons: StateFlow<List<FoundBeacon>> = _beacons.asStateFlow()
 
@@ -62,7 +70,7 @@ class BeaconScanner(
                     bind(InetSocketAddress(0)) // any free port; replies come back here
                 }
             } catch (e: IOException) {
-                Log.w(TAG, "Could not open search socket: ${e.message}")
+                log("Could not open search socket: ${e.message}")
                 return@launch
             }
             socket = s
@@ -102,49 +110,50 @@ class BeaconScanner(
         return sendWithAck(target) { msgId -> if (ring) Message.Ring(msgId, me, name) else Message.Stop(msgId, me) }
     }
 
-    /** Tells [target] that this phone's battery is at [level]%. Returns true if acknowledged. */
+    /** Tells [target] that this device's battery is at [level]%. Returns true if acknowledged. */
     suspend fun sendBatteryLow(target: FoundBeacon, level: Int): Boolean {
         val me = selfId()
         val name = selfName()
         return sendWithAck(target) { msgId -> Message.BatteryLow(msgId, me, name, level) }
     }
 
-    private suspend fun sendWithAck(target: FoundBeacon, build: (msgId: String) -> Message): Boolean = withContext(Dispatchers.IO) {
-        val s = socket ?: return@withContext false
-        val msgId = UUID.randomUUID().toString()
-        val bytes = Protocol.encode(build(msgId))
-        val ack = CompletableDeferred<Unit>()
-        pendingAcks[msgId] = ack
-        try {
-            repeat(COMMAND_ATTEMPTS) {
-                try {
-                    s.send(DatagramPacket(bytes, bytes.size, target.address, BEACON_PORT))
-                } catch (e: IOException) {
-                    Log.w(TAG, "Command send failed: ${e.message}")
+    private suspend fun sendWithAck(target: FoundBeacon, build: (msgId: String) -> Message): Boolean =
+        withContext(Dispatchers.IO) {
+            val s = socket ?: return@withContext false
+            val msgId = UUID.randomUUID().toString()
+            val bytes = Protocol.encode(build(msgId))
+            val ack = CompletableDeferred<Unit>()
+            pendingAcks[msgId] = ack
+            try {
+                repeat(COMMAND_ATTEMPTS) {
+                    try {
+                        s.send(DatagramPacket(bytes, bytes.size, target.address, BEACON_PORT))
+                    } catch (e: IOException) {
+                        log("Command send failed: ${e.message}")
+                    }
+                    if (withTimeoutOrNull(COMMAND_RETRY_MS) { ack.await() } != null) return@withContext true
                 }
-                if (withTimeoutOrNull(COMMAND_RETRY_MS) { ack.await() } != null) return@withContext true
+                false
+            } finally {
+                pendingAcks.remove(msgId)
             }
-            false
-        } finally {
-            pendingAcks.remove(msgId)
         }
-    }
 
     private fun sendDiscover(s: DatagramSocket, me: String) {
         val bytes = Protocol.encode(Message.Discover(me))
-        val nets = NetUtils.localNetworks(appContext)
+        val nets = networks()
         // Broadcast first (fast, reaches awake phones), then a direct sweep: sleeping
         // phones often filter broadcasts but still receive packets addressed to them.
-        val targets = NetUtils.broadcastAddresses(nets) + NetUtils.sweepAddresses(nets)
+        val targets = Subnets.broadcastAddresses(nets) + Subnets.sweepAddresses(nets)
         var failures = 0
         for (address in targets) {
             try {
                 s.send(DatagramPacket(bytes, bytes.size, address, BEACON_PORT))
-            } catch (e: IOException) {
+            } catch (_: IOException) {
                 failures++
             }
         }
-        if (failures > 0) Log.d(TAG, "Discover: $failures of ${targets.size} sends failed")
+        if (failures > 0) log("Discover: $failures of ${targets.size} sends failed")
     }
 
     private suspend fun receiveLoop(s: DatagramSocket) {
@@ -154,8 +163,10 @@ class BeaconScanner(
             val packet = DatagramPacket(buffer, buffer.size)
             try {
                 s.receive(packet)
+            } catch (_: PortUnreachableException) {
+                continue // Windows reports ICMP "port unreachable" from hosts that aren't beacons
             } catch (_: IOException) {
-                break // socket closed by stop()
+                if (s.isClosed) break else continue
             }
             when (val m = Protocol.decode(packet.data, packet.length)) {
                 is Message.Here -> if (m.id != me) upsert(m, packet.address)
@@ -166,19 +177,18 @@ class BeaconScanner(
     }
 
     private fun upsert(here: Message.Here, address: InetAddress) {
-        val found = FoundBeacon(here.id, here.name, here.model, here.battery, address, System.currentTimeMillis())
+        val found = FoundBeacon(here.id, here.name, here.model, here.battery, address, System.currentTimeMillis(), here.kind)
         _beacons.update { list ->
             (list.filterNot { it.id == here.id } + found).sortedBy { it.name.lowercase() }
         }
     }
 
     private fun prune() {
-        val cutoff = System.currentTimeMillis() - STALE_AFTER_MS
+        val cutoff = System.currentTimeMillis() - staleAfterMs
         _beacons.update { list -> list.filter { it.lastSeenMs >= cutoff } }
     }
 
     companion object {
-        private const val TAG = "BeaconScanner"
         const val DISCOVER_INTERVAL_MS = 2_000L
         const val STALE_AFTER_MS = 6_500L
         private const val COMMAND_ATTEMPTS = 3
