@@ -65,7 +65,7 @@ fun BeaconTheme(content: @Composable () -> Unit) {
 }
 
 @Composable
-fun MainScreen(controller: BeaconController) {
+fun MainScreen(controller: BeaconController, updater: DesktopUpdater, settings: DesktopSettings) {
     val beacons by controller.beacons.collectAsState()
     val status by controller.ringStatus.collectAsState()
     val alerts by controller.alerts.collectAsState()
@@ -80,6 +80,7 @@ fun MainScreen(controller: BeaconController) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        UpdateBanner(updater, showIdle = false)
         Header(controller)
         if (alerts.isNotEmpty()) AlertsCard(alerts, onDismiss = controller::dismissAlerts)
 
@@ -99,6 +100,72 @@ fun MainScreen(controller: BeaconController) {
         }
 
         ThisPcCard(controller)
+        UpdatesCard(updater, settings)
+    }
+}
+
+/** Banner for an available / in-progress update. With [showIdle] it also shows up-to-date states. */
+@Composable
+private fun UpdateBanner(updater: DesktopUpdater, showIdle: Boolean) {
+    val state by updater.state.collectAsState()
+    val active = state is DesktopUpdateState.Available || state is DesktopUpdateState.Downloading ||
+        state is DesktopUpdateState.Installing || (state is DesktopUpdateState.Failed && (state as DesktopUpdateState.Failed).info != null)
+    if (!active && !showIdle) return
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        when (val s = state) {
+            is DesktopUpdateState.Available -> Card(
+                Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Version ${s.info.version} is available", fontWeight = FontWeight.Bold)
+                    Text(
+                        "You have ${updater.currentVersion}. Layte Beacon will close, update and reopen by itself.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { updater.install(s.info) }) { Text("Update now") }
+                        TextButton(onClick = { updater.openReleasePage(s.info) }) { Text("What's new") }
+                    }
+                }
+            }
+            is DesktopUpdateState.Downloading -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Downloading version ${s.info.version}…")
+                LinearProgressIndicator(progress = { s.progress }, modifier = Modifier.fillMaxWidth())
+            }
+            is DesktopUpdateState.Installing -> Text("Installing version ${s.info.version}… Layte Beacon will reopen shortly.")
+            is DesktopUpdateState.Failed -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(s.message, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
+                if (s.info != null) TextButton(onClick = { updater.install(s.info) }) { Text("Try again") }
+            }
+            DesktopUpdateState.Checking -> Text("Checking for updates…")
+            DesktopUpdateState.UpToDate -> Text("You have the latest version (${updater.currentVersion}).")
+            DesktopUpdateState.Idle -> Text("Version ${updater.currentVersion}")
+        }
+    }
+}
+
+@Composable
+private fun UpdatesCard(updater: DesktopUpdater, settings: DesktopSettings) {
+    var auto by remember { mutableStateOf(settings.autoUpdateCheck) }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Updates", style = MaterialTheme.typography.titleMedium)
+            UpdateBanner(updater, showIdle = true)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = auto, onCheckedChange = {
+                    settings.autoUpdateCheck = it
+                    auto = it
+                })
+                Text("Automatically check for updates", modifier = Modifier.weight(1f))
+                OutlinedButton(onClick = updater::checkNow) { Text("Check now") }
+            }
+            Text(
+                "Uses the internet only to check GitHub for a new version. Finding and ringing phones never does.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 

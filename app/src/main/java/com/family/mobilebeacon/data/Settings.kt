@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -30,6 +31,9 @@ class Settings(context: Context) {
     val batteryAlertLevel: Flow<Int> = store.data.map {
         it[KEY_BATTERY_ALERT_LEVEL]?.takeIf { level -> level in BATTERY_ALERT_LEVELS } ?: DEFAULT_BATTERY_ALERT_LEVEL
     }
+    /** Check GitHub for a newer version when the app opens (needs internet; nothing else does). */
+    val autoUpdateCheck: Flow<Boolean> = store.data.map { it[KEY_AUTO_UPDATE] ?: true }
+    val lastUpdateCheck: Flow<Long> = store.data.map { it[KEY_LAST_UPDATE_CHECK] ?: 0L }
     /** True once a low-battery alert went out; cleared when the phone is charged again. */
     val lowBatteryAlerted: Flow<Boolean> = store.data.map { it[KEY_LOW_BATTERY_ALERTED] ?: false }
 
@@ -47,6 +51,8 @@ class Settings(context: Context) {
     suspend fun setBeaconEnabled(value: Boolean) = set(KEY_ENABLED, value)
     suspend fun setSetupDismissed(value: Boolean) = set(KEY_SETUP_DISMISSED, value)
     suspend fun setLowBatteryAlerted(value: Boolean) = set(KEY_LOW_BATTERY_ALERTED, value)
+    suspend fun setAutoUpdateCheck(value: Boolean) = set(KEY_AUTO_UPDATE, value)
+    suspend fun setLastUpdateCheck(value: Long) = set(KEY_LAST_UPDATE_CHECK, value)
     suspend fun setBatteryAlertEnabled(value: Boolean) = set(KEY_BATTERY_ALERT_ENABLED, value)
     suspend fun setBatteryAlertLevel(value: Int) {
         require(value in BATTERY_ALERT_LEVELS) { "Unsupported level $value" }
@@ -71,5 +77,7 @@ class Settings(context: Context) {
         private val KEY_LOW_BATTERY_ALERTED = booleanPreferencesKey("low_battery_alerted")
         private val KEY_BATTERY_ALERT_ENABLED = booleanPreferencesKey("battery_alert_enabled")
         private val KEY_BATTERY_ALERT_LEVEL = intPreferencesKey("battery_alert_level")
+        private val KEY_AUTO_UPDATE = booleanPreferencesKey("auto_update_check")
+        private val KEY_LAST_UPDATE_CHECK = longPreferencesKey("last_update_check")
     }
 }

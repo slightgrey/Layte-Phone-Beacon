@@ -28,6 +28,15 @@ class DesktopSettings {
         get() = prefs.getBoolean(KEY_TRAY_TIP, false)
         set(value) = save { prefs.putBoolean(KEY_TRAY_TIP, value) }
 
+    /** Check GitHub for a newer version at start-up (at most every 12 hours). */
+    var autoUpdateCheck: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_UPDATE, true)
+        set(value) = save { prefs.putBoolean(KEY_AUTO_UPDATE, value) }
+
+    var lastUpdateCheck: Long
+        get() = prefs.getLong(KEY_LAST_UPDATE_CHECK, 0L)
+        set(value) = save { prefs.putLong(KEY_LAST_UPDATE_CHECK, value) }
+
     private inline fun save(block: () -> Unit) {
         block()
         runCatching { prefs.flush() }
@@ -39,5 +48,7 @@ class DesktopSettings {
         const val KEY_NAME = "name"
         const val KEY_NETWORK = "network"
         const val KEY_TRAY_TIP = "tray_tip_shown"
+        const val KEY_AUTO_UPDATE = "auto_update_check"
+        const val KEY_LAST_UPDATE_CHECK = "last_update_check"
     }
 }

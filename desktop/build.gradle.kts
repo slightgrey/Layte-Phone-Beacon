@@ -23,11 +23,12 @@ dependencies {
     implementation(libs.kotlinx.coroutines.swing)
 }
 
-val appVersion = "1.4.0"
+val appVersion = (findProperty("appVersion") as String?) ?: "1.5.0" // -PappVersion=x.y.z overrides (for testing)
 
 compose.desktop {
     application {
         mainClass = "com.family.mobilebeacon.desktop.MainKt"
+        jvmArgs("-Dlayte.version=$appVersion") // shown in the app and used by the update check
 
         // Building the installer needs jpackage, which Android Studio's bundled JDK lacks.
         // Only when packaging: use the JDK given with -PpackagingJdk=<path> (or the

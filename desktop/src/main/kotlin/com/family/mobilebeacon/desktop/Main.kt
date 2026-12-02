@@ -37,10 +37,12 @@ fun main(args: Array<String>) {
                 trayState.sendNotification(Notification(title, message, Notification.Type.Warning))
             }
         }
+        val updater = remember { DesktopUpdater(settings, quit = ::exitApplication) }
         var visible by remember { mutableStateOf(!startMinimized) }
 
         DisposableEffect(Unit) {
             controller.start(searching = visible)
+            updater.checkIfDue()
             onDispose { controller.stop() }
         }
         // Search only while the window is open; alerts are received either way.
@@ -77,7 +79,7 @@ fun main(args: Array<String>) {
             icon = icon,
             state = rememberWindowState(size = DpSize(560.dp, 760.dp)),
         ) {
-            BeaconTheme { MainScreen(controller) }
+            BeaconTheme { MainScreen(controller, updater, settings) }
         }
     }
 }

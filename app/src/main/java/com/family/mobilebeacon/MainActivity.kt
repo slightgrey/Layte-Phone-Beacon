@@ -25,6 +25,7 @@ import com.family.mobilebeacon.ui.BeaconScreen
 import com.family.mobilebeacon.ui.FindScreen
 import com.family.mobilebeacon.ui.MainViewModel
 import com.family.mobilebeacon.ui.theme.BeaconTheme
+import com.family.mobilebeacon.update.AppUpdater
 
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
@@ -54,6 +55,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         vm.syncService()
+        AppUpdater.checkIfDue(this) // at most every 12 h, silent when offline
         if (savedInstanceState != null) tab.intValue = savedInstanceState.getInt(EXTRA_TAB, 0)
         applyTabExtra(intent)
 
@@ -88,7 +90,7 @@ class MainActivity : ComponentActivity() {
                     when (selected) {
                         0 -> BeaconScreen(vm, modifier)
                         1 -> FindScreen(vm, modifier)
-                        else -> AboutScreen(modifier)
+                        else -> AboutScreen(vm, modifier)
                     }
                 }
             }

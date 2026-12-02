@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -15,8 +16,10 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,6 +32,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.family.mobilebeacon.R
 
 /** Credits shown on the About tab. A link with a blank URL is hidden. */
@@ -47,7 +51,8 @@ private object Credits {
 }
 
 @Composable
-fun AboutScreen(modifier: Modifier = Modifier) {
+fun AboutScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
+    val autoUpdate by vm.autoUpdateCheck.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     val version = remember {
@@ -108,8 +113,22 @@ fun AboutScreen(modifier: Modifier = Modifier) {
             }
         }
 
+        Text("Updates", style = MaterialTheme.typography.titleMedium, modifier = Modifier.fillMaxWidth())
+        UpdateCard(showIdle = true)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Automatically check for updates", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    "When the app opens and this phone is online. Finding and ringing phones never needs the internet.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = autoUpdate, onCheckedChange = vm::setAutoUpdateCheck)
+        }
+
         Text(
-            "No accounts, no internet, no tracking: phones only talk to each other on your own network.",
+            "No accounts, no tracking: phones only talk to each other on your own network. The internet is used only to check for updates.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
