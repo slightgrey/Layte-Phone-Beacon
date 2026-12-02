@@ -28,7 +28,7 @@ Open this folder in Android Studio, or from a terminal run:
 gradlew assembleRelease        # → app/build/outputs/apk/release/app-release.apk
 gradlew testDebugUnitTest      # protocol unit tests
 ```
-(The release build is signed with the debug key so it installs directly; this app is for family sideloading, not the Play Store.)
+Official releases are signed with a private release key that is not in this repo. Without that key, `assembleRelease` signs with your local debug key, which works fine for your own phones. To use your own key, point the build at a properties file (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) with `-PlayteBeaconSigning=path` or the `LAYTE_BEACON_SIGNING` environment variable.
 
 ## Install on each phone
 - **USB:** enable Developer options → USB debugging, then `adb install -r app-release.apk`.

@@ -1,6 +1,23 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+}
+
+/*
+ * Release signing key, kept OUTSIDE the repo. Looked up in this order:
+ *   1. -PlayteBeaconSigning=/path/to/file.properties (or the same key in ~/.gradle/gradle.properties)
+ *   2. LAYTE_BEACON_SIGNING environment variable
+ *   3. ~/.keystores/layte-beacon.properties
+ * The file holds storeFile, storePassword, keyAlias, keyPassword. Without it, release builds
+ * are signed with the local debug key so anyone can still build and sideload the app.
+ */
+val releaseSigning: Properties? = run {
+    val path = (findProperty("layteBeaconSigning") as String?)
+        ?: System.getenv("LAYTE_BEACON_SIGNING")
+        ?: "${System.getProperty("user.home")}/.keystores/layte-beacon.properties"
+    file(path).takeIf { it.isFile }?.let { f -> Properties().apply { f.inputStream().use { load(it) } } }
 }
 
 android {
@@ -15,11 +32,26 @@ android {
         versionName = "1.2"
     }
 
+    signingConfigs {
+        if (releaseSigning != null) {
+            create("release") {
+                storeFile = file(releaseSigning.getProperty("storeFile"))
+                storePassword = releaseSigning.getProperty("storePassword")
+                keyAlias = releaseSigning.getProperty("keyAlias")
+                keyPassword = releaseSigning.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Family sideload app: sign release with the debug key so the APK installs directly.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (releaseSigning != null) {
+                signingConfigs.getByName("release")
+            } else {
+                logger.warn("Layte Beacon: no release key found, signing release with the debug key.")
+                signingConfigs.getByName("debug")
+            }
         }
     }
 
