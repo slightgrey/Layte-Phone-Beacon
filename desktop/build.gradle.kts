@@ -23,12 +23,25 @@ dependencies {
     implementation(libs.kotlinx.coroutines.swing)
 }
 
-val appVersion = (findProperty("appVersion") as String?) ?: "1.7.0" // -PappVersion=x.y.z overrides (for testing)
+val appVersion = (findProperty("appVersion") as String?) ?: "1.7.1" // -PappVersion=x.y.z overrides (for testing)
 
 compose.desktop {
     application {
         mainClass = "com.family.mobilebeacon.desktop.MainKt"
         jvmArgs("-Dlayte.version=$appVersion") // shown in the app and used by the update check
+        // Keep the always-running tray app light. The heap holds only a short device list, so a
+        // small cap, the single-threaded Serial collector and the C1-only JIT are plenty.
+        jvmArgs(
+            "-Xms16m",
+            "-Xmx160m",
+            "-XX:+UseSerialGC",
+            "-XX:MinHeapFreeRatio=10", // shrink the heap and return memory to Windows after a GC
+            "-XX:MaxHeapFreeRatio=30",
+            "-XX:TieredStopAtLevel=1",
+            "-XX:ReservedCodeCacheSize=32m",
+            "-XX:MaxMetaspaceSize=96m",
+            "-Xss512k",
+        )
 
         // Building the installer needs jpackage, which Android Studio's bundled JDK lacks.
         // Only when packaging: use the JDK given with -PpackagingJdk=<path> (or the

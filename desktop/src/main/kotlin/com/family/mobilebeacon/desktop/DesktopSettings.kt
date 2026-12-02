@@ -38,6 +38,16 @@ class DesktopSettings {
         get() = prefs.getBoolean(KEY_NOTIFY_OFFLINE, true)
         set(value) = save { prefs.putBoolean(KEY_NOTIFY_OFFLINE, value) }
 
+    /** The program path the firewall rule was last confirmed for (skip netsh when unchanged). */
+    var firewallOkFor: String
+        get() = prefs.get(KEY_FIREWALL_OK_FOR, "")
+        set(value) = save { prefs.put(KEY_FIREWALL_OK_FOR, value) }
+
+    /** Cached "Start with Windows" state, so the registry isn't read on every start; null = never checked. */
+    var startWithWindows: Boolean?
+        get() = prefs.get(KEY_START_WITH_WINDOWS, null)?.toBooleanStrictOrNull()
+        set(value) = save { if (value == null) prefs.remove(KEY_START_WITH_WINDOWS) else prefs.put(KEY_START_WITH_WINDOWS, value.toString()) }
+
     var lastUpdateCheck: Long
         get() = prefs.getLong(KEY_LAST_UPDATE_CHECK, 0L)
         set(value) = save { prefs.putLong(KEY_LAST_UPDATE_CHECK, value) }
@@ -55,6 +65,8 @@ class DesktopSettings {
         const val KEY_TRAY_TIP = "tray_tip_shown"
         const val KEY_AUTO_UPDATE = "auto_update_check"
         const val KEY_NOTIFY_OFFLINE = "notify_offline"
+        const val KEY_FIREWALL_OK_FOR = "firewall_ok_for"
+        const val KEY_START_WITH_WINDOWS = "start_with_windows"
         const val KEY_LAST_UPDATE_CHECK = "last_update_check"
     }
 }

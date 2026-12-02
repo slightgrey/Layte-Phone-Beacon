@@ -32,6 +32,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,7 +47,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.family.mobilebeacon.net.FoundBeacon
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -102,7 +105,7 @@ fun MainScreen(controller: BeaconController, updater: DesktopUpdater, settings: 
         }
 
         OfflineCard(controller)
-        ThisPcCard(controller)
+        ThisPcCard(controller, settings)
         UpdatesCard(updater, settings)
     }
 }
@@ -400,10 +403,18 @@ private fun OfflineCard(controller: BeaconController) {
 }
 
 @Composable
-private fun ThisPcCard(controller: BeaconController) {
+private fun ThisPcCard(controller: BeaconController, settings: DesktopSettings) {
     val name by controller.name.collectAsState()
     var text by remember(name) { mutableStateOf(name) }
-    var autostart by remember { mutableStateOf(Autostart.isEnabled()) }
+    // Cached; the registry is read once (first run after updating) and when the box is clicked.
+    var autostart by remember { mutableStateOf(settings.startWithWindows ?: false) }
+    LaunchedEffect(Unit) {
+        if (settings.startWithWindows == null && Autostart.supported) {
+            val actual = withContext(Dispatchers.IO) { Autostart.isEnabled() }
+            settings.startWithWindows = actual
+            autostart = actual
+        }
+    }
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -428,6 +439,7 @@ private fun ThisPcCard(controller: BeaconController) {
                     Checkbox(checked = autostart, onCheckedChange = {
                         Autostart.setEnabled(it)
                         autostart = Autostart.isEnabled()
+                        settings.startWithWindows = autostart
                     })
                     Text("Start with Windows (in the tray)")
                 }

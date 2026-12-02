@@ -14,6 +14,7 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberTrayState
 import androidx.compose.ui.window.rememberWindowState
+import kotlinx.coroutines.delay
 import javax.swing.JOptionPane
 
 fun main(args: Array<String>) {
@@ -62,26 +63,39 @@ fun main(args: Array<String>) {
             },
         )
 
-        Window(
-            onCloseRequest = {
-                visible = false
-                if (!settings.trayTipShown) {
-                    settings.trayTipShown = true
-                    trayState.sendNotification(
-                        Notification(
-                            "Layte Beacon is still running",
-                            "It keeps listening for low-battery alerts. Right-click the tray icon and choose Quit to exit.",
-                            Notification.Type.Info,
+        // Kept outside the window so size and position survive closing to the tray.
+        val windowState = rememberWindowState(size = DpSize(560.dp, 760.dp))
+
+        // In the tray the window is removed entirely (not just hidden), which releases its
+        // graphics engine and most of the memory. All state lives in the controller, so
+        // reopening from the tray rebuilds the window with everything still there.
+        if (visible) {
+            Window(
+                onCloseRequest = {
+                    visible = false
+                    if (!settings.trayTipShown) {
+                        settings.trayTipShown = true
+                        trayState.sendNotification(
+                            Notification(
+                                "Layte Beacon is still running",
+                                "It keeps listening for low-battery alerts. Right-click the tray icon and choose Quit to exit.",
+                                Notification.Type.Info,
+                            )
                         )
-                    )
-                }
-            },
-            visible = visible,
-            title = "Layte Beacon",
-            icon = icon,
-            state = rememberWindowState(size = DpSize(560.dp, 760.dp)),
-        ) {
-            BeaconTheme { MainScreen(controller, updater, settings) }
+                    }
+                },
+                title = "Layte Beacon",
+                icon = icon,
+                state = windowState,
+            ) {
+                BeaconTheme { MainScreen(controller, updater, settings) }
+            }
+        } else {
+            // Give the freed memory back to Windows once the window is gone.
+            LaunchedEffect(Unit) {
+                delay(2_000)
+                System.gc()
+            }
         }
     }
 }

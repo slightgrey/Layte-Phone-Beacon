@@ -28,7 +28,7 @@ object SingleInstance {
  */
 object Firewall {
     /** The running executable: "Layte Beacon.exe" when installed, java.exe when run from source. */
-    private val program: String? = ProcessHandle.current().info().command().orElse(null)
+    val program: String? = ProcessHandle.current().info().command().orElse(null)
     private val ruleName = if (System.getProperty("jpackage.app-path") != null) "Layte Beacon" else "Layte Beacon (dev)"
 
     val supported: Boolean
@@ -57,6 +57,7 @@ object Firewall {
 }
 
 internal fun runCapture(vararg command: String, timeoutSec: Long = 10): Pair<Int, String> = try {
+    System.err.println("[LayteBeacon] running ${command.first()} ${command.getOrNull(1).orEmpty()}")
     val process = ProcessBuilder(*command).redirectErrorStream(true).start()
     val output = process.inputStream.bufferedReader().readText()
     if (process.waitFor(timeoutSec, TimeUnit.SECONDS)) process.exitValue() to output else -1 to output
@@ -100,11 +101,5 @@ object Autostart {
         }
     }
 
-    private fun run(vararg command: String): Int = try {
-        val process = ProcessBuilder(*command).redirectErrorStream(true).start()
-        process.inputStream.readAllBytes()
-        if (process.waitFor(10, TimeUnit.SECONDS)) process.exitValue() else -1
-    } catch (_: Exception) {
-        -1
-    }
+    private fun run(vararg command: String): Int = runCapture(*command).first
 }

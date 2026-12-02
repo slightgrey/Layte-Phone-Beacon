@@ -139,14 +139,29 @@ class BeaconController(
         }
     }
 
-    private val _firewallAllowed = MutableStateFlow(Firewall.isAllowed())
-    /** False when Windows Firewall would block phones from reaching this PC. */
+    /**
+     * False when Windows Firewall would block phones from reaching this PC. Starts optimistic:
+     * if the rule was already confirmed for this exact program, netsh isn't run at all.
+     */
+    private val _firewallAllowed = MutableStateFlow(true)
     val firewallAllowed: StateFlow<Boolean> = _firewallAllowed.asStateFlow()
+
+    /** Runs netsh in the background (start-up only when the program changed, e.g. after an update). */
+    private fun checkFirewall(force: Boolean) {
+        val program = Firewall.program
+        if (!force && program != null && settings.firewallOkFor == program) return
+        scope.launch {
+            val ok = Firewall.isAllowed()
+            _firewallAllowed.value = ok
+            settings.firewallOkFor = if (ok) program.orEmpty() else ""
+        }
+    }
 
     /** Always listen for alerts; search only while [searching] (i.e. the window is open). */
     fun start(searching: Boolean) {
         responder.start(scope)
         setSearching(searching)
+        checkFirewall(force = false)
         // Offline watch: feed every search result in, and check the clock every 15 s.
         scope.launch { beacons.collect { list -> handle(presence.seen(list.filter { it.canRing })) } }
         scope.launch {
@@ -194,7 +209,7 @@ class BeaconController(
     fun allowThroughFirewall() {
         scope.launch {
             Firewall.requestAllow()
-            _firewallAllowed.value = Firewall.isAllowed()
+            checkFirewall(force = true)
         }
     }
 
@@ -205,6 +220,7 @@ class BeaconController(
     }
 
     fun refresh() {
+        checkFirewall(force = true) // the user asked: worth the netsh call
         _networks.value = DesktopNetworks.list(0)
         scanner.refresh(scope)
     }
