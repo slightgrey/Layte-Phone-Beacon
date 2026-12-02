@@ -15,6 +15,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,6 +31,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -56,6 +59,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.family.mobilebeacon.data.Settings as BeaconSettings
 
 @Composable
 fun BeaconScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
@@ -97,8 +101,7 @@ fun BeaconScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                         when {
                             !running -> "Starting…"
                             nets == null -> "Not on Wi-Fi or hotspot: other phones can't see this one until it reconnects."
-                            else -> "Listening on $nets. It turns back on by itself after a restart. " +
-                                "At 10% battery it tells the other phones to charge it."
+                            else -> "Listening on $nets. It turns back on by itself after a restart."
                         },
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -108,8 +111,64 @@ fun BeaconScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
 
         NameCard(current = name, onSave = vm::setName)
 
+        val alertEnabled by vm.batteryAlertEnabled.collectAsStateWithLifecycle()
+        val alertLevel by vm.batteryAlertLevel.collectAsStateWithLifecycle()
+        BatteryAlertCard(
+            enabled = alertEnabled,
+            level = alertLevel,
+            beaconOn = enabled,
+            onEnabledChange = vm::setBatteryAlertEnabled,
+            onLevelChange = vm::setBatteryAlertLevel,
+        )
+
         if (!setupDismissed || !allRequiredDone(LocalContext.current, resumeTick)) {
             SetupCard(resumeTick = resumeTick, onDismiss = vm::dismissSetup)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BatteryAlertCard(
+    enabled: Boolean,
+    level: Int,
+    beaconOn: Boolean,
+    onEnabledChange: (Boolean) -> Unit,
+    onLevelChange: (Int) -> Unit,
+) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Low battery alert", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        if (enabled) "When this phone drops to $level%, the other phones are asked to charge it."
+                        else "Off: other phones won't be told when this phone's battery is low.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Spacer(Modifier.size(12.dp))
+                Switch(checked = enabled, onCheckedChange = onEnabledChange)
+            }
+            if (enabled) {
+                Text("Alert at", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (option in BeaconSettings.BATTERY_ALERT_LEVELS) {
+                        FilterChip(
+                            selected = option == level,
+                            onClick = { onLevelChange(option) },
+                            label = { Text("$option%") },
+                        )
+                    }
+                }
+                if (!beaconOn) {
+                    Text(
+                        "Turn the Beacon on above: alerts are only sent while it's on.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
         }
     }
 }

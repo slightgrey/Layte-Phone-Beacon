@@ -29,6 +29,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     val name: StateFlow<String> = settings.name.stateIn(viewModelScope, SharingStarted.Eagerly, settings.defaultName)
     val beaconEnabled: StateFlow<Boolean> = settings.beaconEnabled.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val batteryAlertEnabled: StateFlow<Boolean> =
+        settings.batteryAlertEnabled.stateIn(viewModelScope, SharingStarted.Eagerly, true)
+    val batteryAlertLevel: StateFlow<Int> =
+        settings.batteryAlertLevel.stateIn(viewModelScope, SharingStarted.Eagerly, Settings.DEFAULT_BATTERY_ALERT_LEVEL)
     val setupDismissed: StateFlow<Boolean> = settings.setupDismissed.stateIn(viewModelScope, SharingStarted.Eagerly, false)
     val serviceRunning: StateFlow<Boolean> = BeaconService.running
 
@@ -67,6 +71,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setName(value: String) {
         viewModelScope.launch { settings.setName(value) }
+    }
+
+    fun setBatteryAlertEnabled(enabled: Boolean) {
+        viewModelScope.launch { settings.setBatteryAlertEnabled(enabled) }
+    }
+
+    fun setBatteryAlertLevel(level: Int) {
+        viewModelScope.launch { settings.setBatteryAlertLevel(level) }
     }
 
     fun dismissSetup() {

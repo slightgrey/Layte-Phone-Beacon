@@ -18,7 +18,7 @@ Built by **Vincent Layte** ([GitHub](https://github.com/slightgrey/) · [Website
 - **My Beacon** tab: switch the beacon ON so this phone can be found. It stays on in the background and turns back on after a restart.
 - **Find Phones** tab: lists every phone on the Wi-Fi or hotspot that has its beacon ON. Tap **Ring**. The lost phone plays its alarm sound at full volume (even on silent), vibrates, blinks its flashlight and shows a full-screen **Found it!** button. It rings until someone taps that button or **Stop**, or for 60 seconds.
 - **Works while asleep:** phones are found and rung even with the screen off and the phone locked.
-- **Low battery alert:** when a phone with Beacon ON drops to 10% and isn't charging, every other phone with Beacon ON shows *"Mia's phone is at 10%. Please charge Mia's phone."* It's sent once, and again only after the phone has been charged.
+- **Low battery alert:** when a phone with Beacon ON drops to its alert level and isn't charging, every other phone with Beacon ON shows *"Mia's phone is at 10%. Please charge Mia's phone."* Each phone can switch this on or off and choose the level (5%, 10%, 15%, 20% or 25%; 10% by default). It's sent once, and again only after the phone has been charged.
 - **Wi-Fi or hotspot:** works on home Wi-Fi (including mesh systems in access-point mode) or when one phone hosts a hotspot for the others.
 - No accounts, no internet, no tracking. Phones only talk to each other on your own network.
 
@@ -44,7 +44,7 @@ Plain UDP on port **45454** on the local network:
 - The searching phone sends `discover` every 2 s while the Find tab is open. It sends it as a broadcast, and also directly to every address on the local network (/24 = 254 addresses), because sleeping phones often filter broadcasts but still receive packets addressed to them.
 - Each phone with Beacon ON replies `here` (name, model, battery).
 - `ring` / `stop` go directly to that phone, which answers `ack`. The sender retries 3 times.
-- `battery` is sent by a phone at 10% to every beacon it finds, using the same ack/retry.
+- `battery` is sent by a phone that reaches its alert level to every beacon it finds, using the same ack/retry.
 
 Phones with Beacon ON never broadcast; they only reply. Any phone running the app on the same Wi-Fi can ring them, so use it on a home network you trust.
 

@@ -19,9 +19,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * Watches this phone's battery while the beacon is on. When it drops to [THRESHOLD]% (and
- * isn't charging) it finds the other beacons on the network and tells each of them, once.
- * It re-arms after the phone is plugged in or climbs above [REARM_ABOVE]%.
+ * Watches this phone's battery while the beacon is on. When it drops to the level chosen in
+ * [Settings.batteryAlertLevel] (and isn't charging) it finds the other beacons on the network
+ * and tells each of them, once. It re-arms after the phone is plugged in or climbs
+ * [REARM_MARGIN] points above that level. Does nothing while the alert is switched off.
  */
 class LowBatteryAlerter(
     private val context: Context,
@@ -58,11 +59,13 @@ class LowBatteryAlerter(
 
     private suspend fun onBattery(percent: Int, charging: Boolean) = mutex.withLock {
         val alerted = settings.lowBatteryAlerted.first()
-        if (charging || percent > REARM_ABOVE) {
+        val threshold = settings.batteryAlertLevel.first()
+        if (charging || percent > threshold + REARM_MARGIN) {
             if (alerted) settings.setLowBatteryAlerted(false)
             return@withLock
         }
-        if (percent <= THRESHOLD && !alerted && sending?.isActive != true) {
+        if (!settings.batteryAlertEnabled.first()) return@withLock
+        if (percent <= threshold && !alerted && sending?.isActive != true) {
             settings.setLowBatteryAlerted(true)
             sending = scope.launch { alertOthers(percent) }
         }
@@ -94,8 +97,7 @@ class LowBatteryAlerter(
 
     companion object {
         private const val TAG = "LowBatteryAlerter"
-        const val THRESHOLD = 10
-        const val REARM_ABOVE = 15
+        const val REARM_MARGIN = 5
         private const val ATTEMPTS = 3
         private const val SEARCH_MS = 5_000L
         private const val RETRY_DELAY_MS = 60_000L

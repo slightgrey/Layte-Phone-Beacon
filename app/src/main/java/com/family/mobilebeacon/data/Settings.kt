@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -23,6 +24,12 @@ class Settings(context: Context) {
     val name: Flow<String> = store.data.map { it[KEY_NAME]?.takeIf(String::isNotBlank) ?: defaultName }
     val beaconEnabled: Flow<Boolean> = store.data.map { it[KEY_ENABLED] ?: false }
     val setupDismissed: Flow<Boolean> = store.data.map { it[KEY_SETUP_DISMISSED] ?: false }
+    /** Whether this phone tells the others when its battery runs low. */
+    val batteryAlertEnabled: Flow<Boolean> = store.data.map { it[KEY_BATTERY_ALERT_ENABLED] ?: true }
+    /** Battery % at or below which the alert goes out. One of [BATTERY_ALERT_LEVELS]. */
+    val batteryAlertLevel: Flow<Int> = store.data.map {
+        it[KEY_BATTERY_ALERT_LEVEL]?.takeIf { level -> level in BATTERY_ALERT_LEVELS } ?: DEFAULT_BATTERY_ALERT_LEVEL
+    }
     /** True once a low-battery alert went out; cleared when the phone is charged again. */
     val lowBatteryAlerted: Flow<Boolean> = store.data.map { it[KEY_LOW_BATTERY_ALERTED] ?: false }
 
@@ -40,16 +47,29 @@ class Settings(context: Context) {
     suspend fun setBeaconEnabled(value: Boolean) = set(KEY_ENABLED, value)
     suspend fun setSetupDismissed(value: Boolean) = set(KEY_SETUP_DISMISSED, value)
     suspend fun setLowBatteryAlerted(value: Boolean) = set(KEY_LOW_BATTERY_ALERTED, value)
+    suspend fun setBatteryAlertEnabled(value: Boolean) = set(KEY_BATTERY_ALERT_ENABLED, value)
+    suspend fun setBatteryAlertLevel(value: Int) {
+        require(value in BATTERY_ALERT_LEVELS) { "Unsupported level $value" }
+        store.edit {
+            it[KEY_BATTERY_ALERT_LEVEL] = value
+            it[KEY_LOW_BATTERY_ALERTED] = false // re-arm for the new level
+        }
+    }
 
     private suspend fun <T> set(key: Preferences.Key<T>, value: T) {
         store.edit { it[key] = value }
     }
 
-    private companion object {
-        val KEY_ID = stringPreferencesKey("device_id")
-        val KEY_NAME = stringPreferencesKey("device_name")
-        val KEY_ENABLED = booleanPreferencesKey("beacon_enabled")
-        val KEY_SETUP_DISMISSED = booleanPreferencesKey("setup_dismissed")
-        val KEY_LOW_BATTERY_ALERTED = booleanPreferencesKey("low_battery_alerted")
+    companion object {
+        val BATTERY_ALERT_LEVELS = listOf(5, 10, 15, 20, 25)
+        const val DEFAULT_BATTERY_ALERT_LEVEL = 10
+
+        private val KEY_ID = stringPreferencesKey("device_id")
+        private val KEY_NAME = stringPreferencesKey("device_name")
+        private val KEY_ENABLED = booleanPreferencesKey("beacon_enabled")
+        private val KEY_SETUP_DISMISSED = booleanPreferencesKey("setup_dismissed")
+        private val KEY_LOW_BATTERY_ALERTED = booleanPreferencesKey("low_battery_alerted")
+        private val KEY_BATTERY_ALERT_ENABLED = booleanPreferencesKey("battery_alert_enabled")
+        private val KEY_BATTERY_ALERT_LEVEL = intPreferencesKey("battery_alert_level")
     }
 }
