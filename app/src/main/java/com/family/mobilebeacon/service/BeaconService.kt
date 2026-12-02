@@ -9,6 +9,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
@@ -22,10 +26,14 @@ import com.family.mobilebeacon.R
 import com.family.mobilebeacon.data.Settings
 import com.family.mobilebeacon.net.BeaconInfo
 import com.family.mobilebeacon.net.BeaconResponder
+import com.family.mobilebeacon.net.LocalNet
+import com.family.mobilebeacon.net.NetUtils
 import com.family.mobilebeacon.ui.BatteryAlertActivity
 import com.family.mobilebeacon.ui.RingingActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,6 +53,19 @@ class BeaconService : Service() {
     private lateinit var batteryAlerter: LowBatteryAlerter
 
     private var multicastLock: WifiManager.MulticastLock? = null
+    private var offNetworkWarning: Job? = null
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) { scope.launch { checkNetwork() } }
+        override fun onLost(network: Network) {
+            scope.launch {
+                checkNetwork()
+                // The Wi-Fi interface can still look "up" for a moment when this fires: look again.
+                delay(5_000)
+                checkNetwork()
+            }
+        }
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) { scope.launch { checkNetwork() } }
+    }
     private var wifiLock: WifiManager.WifiLock? = null
 
     @Volatile private var deviceId = ""
@@ -89,6 +110,7 @@ class BeaconService : Service() {
             launch { settings.name.collect { deviceName = it } }
             responder.start(this)
             batteryAlerter.start()
+            watchNetwork()
             _running.value = true
         }
     }
@@ -104,6 +126,8 @@ class BeaconService : Service() {
         _running.value = false
         responder.stop()
         batteryAlerter.stop()
+        runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networkCallback) }
+        getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_NETWORK)
         ringer.stop()
         releaseWifiLocks()
         scope.cancel()
@@ -132,6 +156,13 @@ class BeaconService : Service() {
                 enableVibration(false)
                 setBypassDnd(true)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_NETWORK, "Not on Wi-Fi", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "Shown quietly while this phone is off the network and can't be found"
+                setSound(null, null)
+                enableVibration(false)
             }
         )
         nm.createNotificationChannel(
@@ -186,6 +217,68 @@ class BeaconService : Service() {
             .build()
         try {
             getSystemService(NotificationManager::class.java).notify(NOTIFICATION_RING, notification)
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Notifications not allowed: ${e.message}")
+        }
+    }
+
+    // ---- "Not on Wi-Fi" warning ---------------------------------------------------------------
+
+    private fun watchNetwork() {
+        val request = NetworkRequest.Builder()
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) // home Wi-Fi without internet counts too
+            .build()
+        runCatching { getSystemService(ConnectivityManager::class.java).registerNetworkCallback(request, networkCallback) }
+        // Hosting a hotspot doesn't fire network callbacks, so also re-check now and then.
+        scope.launch {
+            while (true) {
+                checkNetwork()
+                delay(30_000)
+            }
+        }
+    }
+
+    /**
+     * Off Wi-Fi and hotspot for 20 s (longer than a mesh hand-over blip): show a silent
+     * notification that this phone can't be found. Removed as soon as it's back.
+     */
+    private fun checkNetwork() {
+        val onLocalNetwork = NetUtils.localNetworks(this).any {
+            it.kind == LocalNet.Kind.WIFI || it.kind == LocalNet.Kind.HOTSPOT
+        }
+        if (onLocalNetwork) {
+            offNetworkWarning?.cancel()
+            offNetworkWarning = null
+            getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_NETWORK)
+        } else if (offNetworkWarning == null) {
+            offNetworkWarning = scope.launch {
+                delay(20_000)
+                val stillOff = NetUtils.localNetworks(this@BeaconService).none {
+                    it.kind == LocalNet.Kind.WIFI || it.kind == LocalNet.Kind.HOTSPOT
+                }
+                if (stillOff) showOffNetworkNotification()
+            }
+        }
+    }
+
+    private fun showOffNetworkNotification() {
+        val open = PendingIntent.getActivity(
+            this, 3, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val notification = NotificationCompat.Builder(this, CHANNEL_NETWORK)
+            .setSmallIcon(R.drawable.ic_beacon)
+            .setContentTitle("Not on Wi-Fi")
+            .setContentText("This phone can't be found or rung until it reconnects to Wi-Fi or a hotspot.")
+            .setStyle(NotificationCompat.BigTextStyle().bigText(
+                "This phone can't be found or rung until it reconnects to Wi-Fi or a hotspot."
+            ))
+            .setSilent(true)
+            .setContentIntent(open)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .build()
+        try {
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_NETWORK, notification)
         } catch (e: SecurityException) {
             Log.w(TAG, "Notifications not allowed: ${e.message}")
         }
@@ -261,6 +354,8 @@ class BeaconService : Service() {
         private const val CHANNEL_STATUS = "beacon_status"
         private const val CHANNEL_RING = "beacon_ring"
         private const val CHANNEL_BATTERY = "battery_alerts"
+        private const val CHANNEL_NETWORK = "off_network"
+        private const val NOTIFICATION_NETWORK = 3
         private const val NOTIFICATION_BATTERY_BASE = 1_000
         private const val NOTIFICATION_STATUS = 1
         private const val NOTIFICATION_RING = 2

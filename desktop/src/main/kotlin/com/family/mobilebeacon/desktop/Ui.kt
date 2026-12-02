@@ -47,6 +47,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.family.mobilebeacon.net.FoundBeacon
 import kotlinx.coroutines.delay
+import java.time.Instant
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private val Blue = Color(0xFF1E6FD9)
@@ -99,6 +101,7 @@ fun MainScreen(controller: BeaconController, updater: DesktopUpdater, settings: 
             }
         }
 
+        OfflineCard(controller)
         ThisPcCard(controller)
         UpdatesCard(updater, settings)
     }
@@ -353,6 +356,46 @@ private fun BatteryBar(level: Int) {
             drawStopIndicator = {},
         )
         Text("$level%", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/** Phones that were here but haven't answered for 2 minutes, plus the notification switch. */
+@Composable
+private fun OfflineCard(controller: BeaconController) {
+    val offline by controller.offline.collectAsState()
+    val notify by controller.notifyOffline.collectAsState()
+    val time = remember { DateTimeFormatter.ofPattern("h:mm a") }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Offline phones", style = MaterialTheme.typography.titleMedium)
+            if (offline.isEmpty()) {
+                Text(
+                    "None. A phone shows up here if it hasn't answered for 2 minutes.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            for (phone in offline) {
+                val seen = Instant.ofEpochMilli(phone.lastSeenMs).atZone(ZoneId.systemDefault()).format(time)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("📵", fontSize = 20.sp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(phone.name, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Last seen $seen",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    TextButton(onClick = { controller.forgetOffline(phone.id) }) { Text("Forget") }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = notify, onCheckedChange = controller::setNotifyOffline)
+                Text("Notify me when a phone goes offline or comes back")
+            }
+        }
     }
 }
 

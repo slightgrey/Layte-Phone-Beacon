@@ -4,10 +4,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -70,6 +70,12 @@ class BeaconScanner(
     val beacons: StateFlow<List<FoundBeacon>> = _beacons.asStateFlow()
 
     private val pendingAcks = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
+
+    /** Time between search rounds. Changing it takes effect immediately (the current wait is cut short). */
+    private val interval = MutableStateFlow(DISCOVER_INTERVAL_MS)
+    fun setInterval(ms: Long) {
+        interval.value = ms.coerceAtLeast(500)
+    }
     @Volatile private var socket: DatagramSocket? = null
     private var job: Job? = null
 
@@ -95,7 +101,9 @@ class BeaconScanner(
                 while (isActive) {
                     sendDiscover(s, me)
                     prune()
-                    delay(DISCOVER_INTERVAL_MS)
+                    val current = interval.value
+                    // Sleep for the interval, or wake early if it's changed (e.g. the window opened).
+                    withTimeoutOrNull(current) { interval.first { it != current } }
                 }
             } finally {
                 receiver.cancel()
@@ -202,7 +210,8 @@ class BeaconScanner(
     }
 
     private fun prune() {
-        val cutoff = System.currentTimeMillis() - staleAfterMs
+        // Never prune faster than we search, or everyone would vanish between slow rounds.
+        val cutoff = System.currentTimeMillis() - maxOf(staleAfterMs, interval.value * 5 / 2)
         _beacons.update { list -> list.filter { it.lastSeenMs >= cutoff } }
     }
 

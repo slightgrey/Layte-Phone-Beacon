@@ -9,7 +9,7 @@ import kotlinx.serialization.json.longOrNull
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
-import java.net.URL
+import java.net.URI
 import java.security.MessageDigest
 
 /** A newer release found on GitHub, with the one file this platform installs. */
@@ -127,7 +127,7 @@ object UpdateChecker {
     }
 
     private fun open(url: String, timeoutMs: Int): HttpURLConnection =
-        (URL(url).openConnection() as HttpURLConnection).apply {
+        (URI(url).toURL().openConnection() as HttpURLConnection).apply {
             connectTimeout = timeoutMs
             readTimeout = timeoutMs
             instanceFollowRedirects = true // GitHub downloads redirect to its file host (https → https)

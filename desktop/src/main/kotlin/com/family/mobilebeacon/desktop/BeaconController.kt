@@ -6,6 +6,7 @@ import com.family.mobilebeacon.net.BeaconScanner
 import com.family.mobilebeacon.net.FoundBeacon
 import com.family.mobilebeacon.net.LocalNet
 import com.family.mobilebeacon.net.Message
+import com.family.mobilebeacon.net.PresenceTracker
 import com.family.mobilebeacon.net.Subnets
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,7 +20,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.awt.Toolkit
+import java.time.Instant
 import java.time.LocalTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 enum class RingStatus { Idle, Sending, Ringing, Failed }
 
@@ -32,7 +36,7 @@ data class BatteryAlert(val fromId: String, val name: String, val level: Int, va
  */
 class BeaconController(
     private val settings: DesktopSettings,
-    private val notify: (title: String, message: String) -> Unit,
+    private val notify: (title: String, message: String, warning: Boolean) -> Unit,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -74,18 +78,66 @@ class BeaconController(
         onRing = { from ->
             // Older phone apps (before 1.4) may still offer to ring a PC.
             Toolkit.getDefaultToolkit().beep()
-            notify("$from is looking for this PC", "Someone rang \"${_name.value}\" from their phone.")
+            notify("$from is looking for this PC", "Someone rang \"${_name.value}\" from their phone.", true)
         },
         onStop = {},
         onBatteryLow = { fromId, fromName, level ->
             val name = fromName.ifBlank { "A phone" }
             _alerts.update { (listOf(BatteryAlert(fromId, name, level, LocalTime.now())) + it).take(MAX_ALERTS) }
-            notify("$name is at $level%", "Please charge $name.")
+            notify("$name is at $level%", "Please charge $name.", true)
         },
         log = ::log,
         reuseAddress = false, // on Windows, reuse would let two copies share the port silently
         onBound = { _listening.value = it },
     )
+
+    // ---- Offline phones ---------------------------------------------------------------------
+
+    private val presence = PresenceTracker()
+    private val _offline = MutableStateFlow<List<PresenceTracker.Phone>>(emptyList())
+    /** Phones not seen for 2 minutes, for the Offline list. */
+    val offline: StateFlow<List<PresenceTracker.Phone>> = _offline.asStateFlow()
+
+    private val _notifyOffline = MutableStateFlow(settings.notifyOffline)
+    val notifyOffline: StateFlow<Boolean> = _notifyOffline.asStateFlow()
+    @Volatile private var windowVisible = true
+
+    fun setNotifyOffline(on: Boolean) {
+        settings.notifyOffline = on
+        _notifyOffline.value = on
+        setSearching(windowVisible) // tray searching depends on this setting
+    }
+
+    fun forgetOffline(id: String) {
+        presence.forget(id)
+        _offline.value = presence.offline()
+    }
+
+    private fun handle(events: List<PresenceTracker.Event>) {
+        if (events.isEmpty()) return
+        _offline.value = presence.offline()
+        if (!_notifyOffline.value) return
+        val time = DateTimeFormatter.ofPattern("h:mm a")
+        for (event in events) when (event) {
+            is PresenceTracker.Event.WentOffline -> {
+                val seen = Instant.ofEpochMilli(event.phone.lastSeenMs).atZone(ZoneId.systemDefault()).format(time)
+                notify(
+                    "${event.phone.name} is offline",
+                    "Not seen since $seen. It may have left Wi-Fi, been switched off, or its Beacon was turned off.",
+                    true,
+                )
+            }
+            is PresenceTracker.Event.BackOnline ->
+                notify("${event.phone.name} is back online", "It can be found and rung again.", false)
+            is PresenceTracker.Event.AllGone -> notify(
+                "Can't see any phones",
+                "All ${event.count} phones disappeared at once. Is this PC still connected to the network?",
+                true,
+            )
+            PresenceTracker.Event.AllBack ->
+                notify("Phones are visible again", "This PC can see the phones on the network again.", false)
+        }
+    }
 
     private val _firewallAllowed = MutableStateFlow(Firewall.isAllowed())
     /** False when Windows Firewall would block phones from reaching this PC. */
@@ -95,6 +147,14 @@ class BeaconController(
     fun start(searching: Boolean) {
         responder.start(scope)
         setSearching(searching)
+        // Offline watch: feed every search result in, and check the clock every 15 s.
+        scope.launch { beacons.collect { list -> handle(presence.seen(list.filter { it.canRing })) } }
+        scope.launch {
+            while (true) {
+                delay(15_000)
+                handle(presence.tick(System.currentTimeMillis()))
+            }
+        }
         // A phone stopped by "Found it!", its timeout or another device reports ringing=false:
         // switch our Stop button back to Ring instead of waiting out the full minute.
         scope.launch {
@@ -111,8 +171,23 @@ class BeaconController(
         }
     }
 
-    fun setSearching(on: Boolean) {
-        if (on) scanner.start(scope) else scanner.stop()
+    /**
+     * Window open: search every 2 s. In the tray: keep searching quietly every 30 s so offline
+     * phones are noticed (or stop entirely if offline notifications are switched off).
+     */
+    fun setSearching(windowOpen: Boolean) {
+        windowVisible = windowOpen
+        when {
+            windowOpen -> {
+                scanner.setInterval(BeaconScanner.DISCOVER_INTERVAL_MS)
+                scanner.start(scope)
+            }
+            _notifyOffline.value -> {
+                scanner.setInterval(TRAY_SEARCH_MS)
+                scanner.start(scope)
+            }
+            else -> scanner.stop()
+        }
     }
 
     /** Shows the Windows admin prompt to add the firewall rule, then re-checks. */
@@ -205,5 +280,6 @@ class BeaconController(
     private companion object {
         const val MAX_ALERTS = 20
         const val RING_MS = 60_000L
+        const val TRAY_SEARCH_MS = 30_000L
     }
 }

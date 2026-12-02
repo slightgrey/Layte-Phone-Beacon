@@ -302,10 +302,15 @@ private fun oemHint(): String {
         "samsung" in maker -> "Samsung: Settings → Battery → Background usage limits → make sure Layte Beacon is NOT in " +
             "\"Sleeping\" or \"Deep sleeping\" apps. In app settings → Battery choose \"Unrestricted\"."
         "xiaomi" in maker || "redmi" in maker || "poco" in maker -> "Xiaomi: in app settings turn ON \"Autostart\" and set " +
-            "Battery saver to \"No restrictions\"."
+            "Battery saver to \"No restrictions\"." +
+            " Also lock it in recent apps (pull down on its card) so \"Clear all\" doesn't stop it."
         "oppo" in maker || "realme" in maker || "oneplus" in maker -> "OPPO/realme/OnePlus: in app settings allow " +
-            "\"Auto launch\" / \"Allow background activity\"."
-        "vivo" in maker -> "vivo: allow \"Autostart\" and \"High background power consumption\" for Layte Beacon."
+            "\"Auto launch\" / \"Allow background activity\"." +
+            " Also lock it in recent apps (pull down on its card) so \"Clear all\" doesn't stop it."
+        "vivo" in maker -> "vivo: Settings → Battery → Background power consumption management → Layte Beacon → " +
+            "\"Allow high background power consumption\", and turn on Autostart for it (i Manager → App manager → " +
+            "Autostart manager)." +
+            " Also lock it in recent apps (pull down on its card) so \"Clear all\" doesn't stop it."
         "huawei" in maker || "honor" in maker -> "Huawei/Honor: Settings → Battery → App launch → Layte Beacon → Manage manually, " +
             "turn all three switches on."
         else -> "If the beacon stops after a while, open app settings and allow it to run in the background / auto-start."

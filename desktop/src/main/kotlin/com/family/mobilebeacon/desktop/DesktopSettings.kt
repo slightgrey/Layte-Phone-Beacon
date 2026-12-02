@@ -33,6 +33,11 @@ class DesktopSettings {
         get() = prefs.getBoolean(KEY_AUTO_UPDATE, true)
         set(value) = save { prefs.putBoolean(KEY_AUTO_UPDATE, value) }
 
+    /** Notify when a phone hasn't been seen for 2 minutes (and when it's back). */
+    var notifyOffline: Boolean
+        get() = prefs.getBoolean(KEY_NOTIFY_OFFLINE, true)
+        set(value) = save { prefs.putBoolean(KEY_NOTIFY_OFFLINE, value) }
+
     var lastUpdateCheck: Long
         get() = prefs.getLong(KEY_LAST_UPDATE_CHECK, 0L)
         set(value) = save { prefs.putLong(KEY_LAST_UPDATE_CHECK, value) }
@@ -49,6 +54,7 @@ class DesktopSettings {
         const val KEY_NETWORK = "network"
         const val KEY_TRAY_TIP = "tray_tip_shown"
         const val KEY_AUTO_UPDATE = "auto_update_check"
+        const val KEY_NOTIFY_OFFLINE = "notify_offline"
         const val KEY_LAST_UPDATE_CHECK = "last_update_check"
     }
 }

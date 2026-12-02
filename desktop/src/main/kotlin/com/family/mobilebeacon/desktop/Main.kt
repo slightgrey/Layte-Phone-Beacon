@@ -33,8 +33,10 @@ fun main(args: Array<String>) {
         val trayState = rememberTrayState()
         val icon = remember { BeaconIconPainter() }
         val controller = remember {
-            BeaconController(settings) { title, message ->
-                trayState.sendNotification(Notification(title, message, Notification.Type.Warning))
+            BeaconController(settings) { title, message, warning ->
+                trayState.sendNotification(
+                    Notification(title, message, if (warning) Notification.Type.Warning else Notification.Type.Info)
+                )
             }
         }
         val updater = remember { DesktopUpdater(settings, quit = ::exitApplication) }
