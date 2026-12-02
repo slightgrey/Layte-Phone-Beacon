@@ -23,7 +23,10 @@ sealed class Message {
     /** Searcher → beacon: stop ringing. */
     data class Stop(val msgId: String, val fromId: String) : Message()
 
-    /** Beacon → searcher: command [msgId] was received. */
+    /** A beacon whose battery is low → every other beacon: "please charge me". */
+    data class BatteryLow(val msgId: String, val fromId: String, val fromName: String, val level: Int) : Message()
+
+    /** Receiver → sender: command [msgId] was received. */
     data class Ack(val msgId: String, val id: String) : Message()
 }
 
@@ -46,6 +49,11 @@ object Protocol {
                 .put("from", message.fromId)
                 .put("fromName", message.fromName.take(MAX_NAME))
             is Message.Stop -> json.put("t", "stop").put("msg", message.msgId).put("from", message.fromId)
+            is Message.BatteryLow -> json.put("t", "battery")
+                .put("msg", message.msgId)
+                .put("from", message.fromId)
+                .put("fromName", message.fromName.take(MAX_NAME))
+                .put("level", message.level)
             is Message.Ack -> json.put("t", "ack").put("msg", message.msgId).put("id", message.id)
         }
         return json.toString().toByteArray(Charsets.UTF_8)
@@ -67,6 +75,12 @@ object Protocol {
                 )
                 "ring" -> Message.Ring(json.req("msg"), json.req("from"), json.optString("fromName").take(MAX_NAME))
                 "stop" -> Message.Stop(json.req("msg"), json.req("from"))
+                "battery" -> Message.BatteryLow(
+                    msgId = json.req("msg"),
+                    fromId = json.req("from"),
+                    fromName = json.optString("fromName").take(MAX_NAME),
+                    level = json.optInt("level", -1).also { require(it in 0..100) { "bad level" } },
+                )
                 "ack" -> Message.Ack(json.req("msg"), json.req("id"))
                 else -> null
             }

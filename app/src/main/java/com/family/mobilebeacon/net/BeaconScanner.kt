@@ -96,12 +96,23 @@ class BeaconScanner(
     }
 
     /** Sends RING (or STOP) and waits for the beacon's ACK. Returns true if it was acknowledged. */
-    suspend fun sendCommand(target: FoundBeacon, ring: Boolean): Boolean = withContext(Dispatchers.IO) {
+    suspend fun sendCommand(target: FoundBeacon, ring: Boolean): Boolean {
+        val me = selfId()
+        val name = selfName()
+        return sendWithAck(target) { msgId -> if (ring) Message.Ring(msgId, me, name) else Message.Stop(msgId, me) }
+    }
+
+    /** Tells [target] that this phone's battery is at [level]%. Returns true if acknowledged. */
+    suspend fun sendBatteryLow(target: FoundBeacon, level: Int): Boolean {
+        val me = selfId()
+        val name = selfName()
+        return sendWithAck(target) { msgId -> Message.BatteryLow(msgId, me, name, level) }
+    }
+
+    private suspend fun sendWithAck(target: FoundBeacon, build: (msgId: String) -> Message): Boolean = withContext(Dispatchers.IO) {
         val s = socket ?: return@withContext false
         val msgId = UUID.randomUUID().toString()
-        val me = selfId()
-        val message = if (ring) Message.Ring(msgId, me, selfName()) else Message.Stop(msgId, me)
-        val bytes = Protocol.encode(message)
+        val bytes = Protocol.encode(build(msgId))
         val ack = CompletableDeferred<Unit>()
         pendingAcks[msgId] = ack
         try {

@@ -22,6 +22,7 @@ class ProtocolTest {
             Message.Ring("m1", "id-2", "Dad's phone"),
             Message.Stop("m2", "id-2"),
             Message.Ack("m1", "id-1"),
+            Message.BatteryLow("m3", "id-3", "Mia's phone", 10),
         ).forEach { assertEquals(it, roundTrip(it)) }
     }
 
@@ -51,6 +52,7 @@ class ProtocolTest {
             """{"app":"mobilebeacon","t":"ring"}""",
             """{"app":"mobilebeacon","t":"here","id":"x"}""",
             "[1,2,3]",
+            """{"app":"mobilebeacon","t":"battery","msg":"m","from":"x","level":250}""",
         ).forEach { assertNull(it, Protocol.decode(it.toByteArray())) }
     }
 

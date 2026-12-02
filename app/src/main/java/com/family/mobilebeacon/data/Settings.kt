@@ -23,6 +23,8 @@ class Settings(context: Context) {
     val name: Flow<String> = store.data.map { it[KEY_NAME]?.takeIf(String::isNotBlank) ?: defaultName }
     val beaconEnabled: Flow<Boolean> = store.data.map { it[KEY_ENABLED] ?: false }
     val setupDismissed: Flow<Boolean> = store.data.map { it[KEY_SETUP_DISMISSED] ?: false }
+    /** True once a low-battery alert went out; cleared when the phone is charged again. */
+    val lowBatteryAlerted: Flow<Boolean> = store.data.map { it[KEY_LOW_BATTERY_ALERTED] ?: false }
 
     /** Random id generated on first use; identifies this phone in the beacon list. */
     suspend fun deviceId(): String {
@@ -37,6 +39,7 @@ class Settings(context: Context) {
     suspend fun setName(value: String) = set(KEY_NAME, value.trim().take(40))
     suspend fun setBeaconEnabled(value: Boolean) = set(KEY_ENABLED, value)
     suspend fun setSetupDismissed(value: Boolean) = set(KEY_SETUP_DISMISSED, value)
+    suspend fun setLowBatteryAlerted(value: Boolean) = set(KEY_LOW_BATTERY_ALERTED, value)
 
     private suspend fun <T> set(key: Preferences.Key<T>, value: T) {
         store.edit { it[key] = value }
@@ -47,5 +50,6 @@ class Settings(context: Context) {
         val KEY_NAME = stringPreferencesKey("device_name")
         val KEY_ENABLED = booleanPreferencesKey("beacon_enabled")
         val KEY_SETUP_DISMISSED = booleanPreferencesKey("setup_dismissed")
+        val KEY_LOW_BATTERY_ALERTED = booleanPreferencesKey("low_battery_alerted")
     }
 }

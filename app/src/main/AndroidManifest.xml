@@ -52,6 +52,15 @@
             android:turnScreenOn="true"
             android:taskAffinity=".ringing" />
 
+        <activity
+            android:name=".ui.BatteryAlertActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:taskAffinity=".battery" />
+
         <service
             android:name=".service.BeaconService"
             android:exported="false"

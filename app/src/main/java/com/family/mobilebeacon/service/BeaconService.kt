@@ -21,6 +21,7 @@ import com.family.mobilebeacon.R
 import com.family.mobilebeacon.data.Settings
 import com.family.mobilebeacon.net.BeaconInfo
 import com.family.mobilebeacon.net.BeaconResponder
+import com.family.mobilebeacon.ui.BatteryAlertActivity
 import com.family.mobilebeacon.ui.RingingActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +41,7 @@ class BeaconService : Service() {
     private lateinit var settings: Settings
     private lateinit var ringer: Ringer
     private lateinit var responder: BeaconResponder
+    private lateinit var batteryAlerter: LowBatteryAlerter
 
     private var multicastLock: WifiManager.MulticastLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
@@ -61,12 +63,21 @@ class BeaconService : Service() {
             info = { BeaconInfo(deviceId, deviceName, Build.MODEL ?: "", batteryPercent()) },
             onRing = { from -> scope.launch { startRinging(from) } },
             onStop = { scope.launch { ringer.stop() } },
+            onBatteryLow = { fromId, fromName, level -> scope.launch { showBatteryAlert(fromId, fromName, level) } },
+        )
+        batteryAlerter = LowBatteryAlerter(
+            context = this,
+            scope = scope,
+            settings = settings,
+            selfId = { settings.deviceId() },
+            selfName = { deviceName },
         )
 
         scope.launch {
             deviceId = settings.deviceId()
             launch { settings.name.collect { deviceName = it } }
             responder.start(this)
+            batteryAlerter.start()
             _running.value = true
         }
     }
@@ -81,6 +92,7 @@ class BeaconService : Service() {
     override fun onDestroy() {
         _running.value = false
         responder.stop()
+        batteryAlerter.stop()
         ringer.stop()
         releaseWifiLocks()
         scope.cancel()
@@ -108,6 +120,12 @@ class BeaconService : Service() {
                 setSound(null, null) // the Ringer plays the sound itself
                 enableVibration(false)
                 setBypassDnd(true)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_BATTERY, "Low battery alerts", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Another phone in the family is running out of battery"
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
         )
@@ -162,6 +180,34 @@ class BeaconService : Service() {
         }
     }
 
+    /** Another phone says its battery is low: pop a full-screen "please charge" message. */
+    private fun showBatteryAlert(fromId: String, fromName: String, level: Int) {
+        val name = fromName.ifBlank { "A phone" }
+        // One notification per sending phone, so alerts from two phones don't replace each other.
+        val notificationId = NOTIFICATION_BATTERY_BASE + (fromId.hashCode() and 0xFFFF)
+        val open = PendingIntent.getActivity(
+            this, notificationId,
+            BatteryAlertActivity.intent(this, name, level, notificationId),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val notification = NotificationCompat.Builder(this, CHANNEL_BATTERY)
+            .setSmallIcon(R.drawable.ic_beacon)
+            .setContentTitle("$name is at $level%")
+            .setContentText("Please charge $name.")
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setFullScreenIntent(open, true)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        try {
+            getSystemService(NotificationManager::class.java).notify(notificationId, notification)
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Notifications not allowed: ${e.message}")
+        }
+    }
+
     private fun cancelRingingNotification() {
         getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_RING)
     }
@@ -197,6 +243,8 @@ class BeaconService : Service() {
         private const val TAG = "BeaconService"
         private const val CHANNEL_STATUS = "beacon_status"
         private const val CHANNEL_RING = "beacon_ring"
+        private const val CHANNEL_BATTERY = "battery_alerts"
+        private const val NOTIFICATION_BATTERY_BASE = 1_000
         private const val NOTIFICATION_STATUS = 1
         private const val NOTIFICATION_RING = 2
         private const val ACTION_STOP_RING = "com.family.mobilebeacon.STOP_RING"

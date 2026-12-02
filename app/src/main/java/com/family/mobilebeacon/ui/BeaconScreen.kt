@@ -97,7 +97,8 @@ fun BeaconScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                         when {
                             !running -> "Starting…"
                             nets == null -> "Not on Wi-Fi or hotspot: other phones can't see this one until it reconnects."
-                            else -> "Listening on $nets. It turns back on by itself after a restart."
+                            else -> "Listening on $nets. It turns back on by itself after a restart. " +
+                                "At 10% battery it tells the other phones to charge it."
                         },
                         style = MaterialTheme.typography.bodySmall,
                     )

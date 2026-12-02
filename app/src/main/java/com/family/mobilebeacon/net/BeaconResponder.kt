@@ -24,6 +24,7 @@ class BeaconResponder(
     private val info: () -> BeaconInfo,
     private val onRing: (fromName: String) -> Unit,
     private val onStop: () -> Unit,
+    private val onBatteryLow: (fromId: String, fromName: String, level: Int) -> Unit,
 ) {
     @Volatile private var socket: DatagramSocket? = null
     private var job: Job? = null
@@ -85,6 +86,12 @@ class BeaconResponder(
             is Message.Stop -> {
                 send(s, Message.Ack(message.msgId, me.id), from)
                 if (firstTime(message.msgId)) onStop()
+            }
+            is Message.BatteryLow -> {
+                send(s, Message.Ack(message.msgId, me.id), from)
+                if (message.fromId != me.id && firstTime(message.msgId)) {
+                    onBatteryLow(message.fromId, message.fromName, message.level)
+                }
             }
             is Message.Here, is Message.Ack -> Unit // meant for searchers
         }

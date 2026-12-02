@@ -2,10 +2,23 @@
 
 Ring a misplaced Android phone from any other phone on the same Wi-Fi network or phone hotspot. No internet, account or server is needed.
 
-Developer: Vincent Layte
+Built by **Vincent Layte** ([GitHub](https://github.com/slightgrey/) · [Website](https://vincelayte.me/) · [Blog](https://blog.vincelayte.me/)). My children put their phones down anywhere and then can't find them, so with one tap any phone in the house can make a lost phone ring loudly, even when it's on silent.
 
+<p align="center">
+  <img src="screenshots/my-beacon.png" width="19%" alt="My Beacon tab: beacon switch and phone name">
+  <img src="screenshots/find-phones.png" width="19%" alt="Find Phones tab: list of phones with Ring buttons">
+  <img src="screenshots/ringing.png" width="19%" alt="Ringing screen: Here I am! with a Found it button">
+  <img src="screenshots/battery-alert.png" width="19%" alt="Low battery alert: Mia's phone is at 10%, please charge it">
+  <img src="screenshots/about.png" width="19%" alt="About tab with credits">
+</p>
+
+## Features
 - **My Beacon** tab: switch the beacon ON so this phone can be found. It stays on in the background and turns back on after a restart.
-- **Find Phones** tab: lists every phone on the Wi-Fi that has its beacon ON. Tap **Ring**. The lost phone plays its alarm sound at full volume (even on silent), vibrates and blinks its flashlight until someone taps **Found it!**, or for 60 seconds.
+- **Find Phones** tab: lists every phone on the Wi-Fi or hotspot that has its beacon ON. Tap **Ring**. The lost phone plays its alarm sound at full volume (even on silent), vibrates, blinks its flashlight and shows a full-screen **Found it!** button. It rings until someone taps that button or **Stop**, or for 60 seconds.
+- **Works while asleep:** phones are found and rung even with the screen off and the phone locked.
+- **Low battery alert:** when a phone with Beacon ON drops to 10% and isn't charging, every other phone with Beacon ON shows *"Mia's phone is at 10%. Please charge Mia's phone."* It's sent once, and again only after the phone has been charged.
+- **Wi-Fi or hotspot:** works on home Wi-Fi (including mesh systems in access-point mode) or when one phone hosts a hotspot for the others.
+- No accounts, no internet, no tracking. Phones only talk to each other on your own network.
 
 ## Build
 Open this folder in Android Studio, or from a terminal run:
@@ -26,12 +39,13 @@ gradlew testDebugUnitTest      # protocol unit tests
 
 ## How it works
 Plain UDP on port **45454** on the local network:
-- The searching phone broadcasts `discover` every 2 s while the Find tab is open.
+- The searching phone sends `discover` every 2 s while the Find tab is open. It sends it as a broadcast, and also directly to every address on the local network (/24 = 254 addresses), because sleeping phones often filter broadcasts but still receive packets addressed to them.
 - Each phone with Beacon ON replies `here` (name, model, battery).
 - `ring` / `stop` go directly to that phone, which answers `ack`. The sender retries 3 times.
+- `battery` is sent by a phone at 10% to every beacon it finds, using the same ack/retry.
 
 Phones with Beacon ON never broadcast; they only reply. Any phone running the app on the same Wi-Fi can ring them, so use it on a home network you trust.
 
 ## Troubleshooting
-- **No phones show up:** both phones must be on the *same* Wi-Fi network (not a guest network). Some routers have "AP isolation" / "client isolation", which blocks phones from talking to each other. Turn it off.
+- **No phones show up:** both phones must be on the *same* network (not a guest network). A second router or mesh system (e.g. TP-Link Deco) in **router mode** creates a separate network, so set it to **access-point mode**. Some routers have "AP isolation" / "client isolation", which blocks phones from talking to each other. Turn it off.
 - **Shows up only when the screen is on:** battery restrictions are still active on that phone; see the Setup card.
