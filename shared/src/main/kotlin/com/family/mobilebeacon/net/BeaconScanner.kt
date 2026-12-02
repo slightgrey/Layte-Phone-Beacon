@@ -31,9 +31,24 @@ data class FoundBeacon(
     val address: InetAddress,
     val lastSeenMs: Long,
     val kind: String = Message.KIND_PHONE,
+    /** Plugged into a charger; null if the device doesn't report it (app before 1.6). */
+    val charging: Boolean? = null,
+    /** Ringing right now; null if the device doesn't report it (app before 1.6). */
+    val ringing: Boolean? = null,
 ) {
     /** Desktops listen for alerts but can't ring. */
     val canRing: Boolean get() = kind != Message.KIND_DESKTOP
+
+    /**
+     * True if this device has reported "not ringing" in a reply that arrived well after we
+     * rang it at [rangAtMs], i.e. it was stopped on the phone, by its timeout, or by another device.
+     * The grace period skips replies that were already on their way when we rang.
+     */
+    fun stoppedRingingSince(rangAtMs: Long): Boolean = ringing == false && lastSeenMs > rangAtMs + RING_SYNC_GRACE_MS
+
+    companion object {
+        const val RING_SYNC_GRACE_MS = 2_500L
+    }
 }
 
 /**
@@ -177,7 +192,10 @@ class BeaconScanner(
     }
 
     private fun upsert(here: Message.Here, address: InetAddress) {
-        val found = FoundBeacon(here.id, here.name, here.model, here.battery, address, System.currentTimeMillis(), here.kind)
+        val found = FoundBeacon(
+            here.id, here.name, here.model, here.battery, address, System.currentTimeMillis(),
+            here.kind, here.charging, here.ringing,
+        )
         _beacons.update { list ->
             (list.filterNot { it.id == here.id } + found).sortedBy { it.name.lowercase() }
         }

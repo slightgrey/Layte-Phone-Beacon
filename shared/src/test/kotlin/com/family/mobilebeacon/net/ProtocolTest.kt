@@ -79,6 +79,23 @@ class ProtocolTest {
             .forEach { assertTrue("missing $it in $json", it in json) }
     }
 
+    @Test fun chargingAndRingingRoundTrip() {
+        val m = Message.Here("p1", "Mia's phone", "Pixel", 55, Message.KIND_PHONE, charging = true, ringing = false)
+        assertEquals(m, roundTrip(m))
+    }
+
+    @Test fun olderPhonesReportUnknownChargingAndRinging() {
+        val old = """{"app":"mobilebeacon","v":1,"t":"here","id":"p1","name":"n","battery":5}"""
+        val here = Protocol.decode(old.toByteArray()) as Message.Here
+        assertNull(here.charging)
+        assertNull(here.ringing)
+    }
+
+    @Test fun unknownFieldsAreLeftOutForOlderReceivers() {
+        val json = String(Protocol.encode(Message.Here("p1", "n", "m", 5)))
+        assertTrue("charging" !in json && "ringing" !in json)
+    }
+
     @Test fun desktopKindRoundTrips() {
         val m = Message.Here("pc1", "Dad's PC", "Windows", -1, Message.KIND_DESKTOP)
         assertEquals(m, roundTrip(m))

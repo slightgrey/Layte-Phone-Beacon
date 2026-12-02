@@ -50,6 +50,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _ringStatus = MutableStateFlow<Map<String, RingStatus>>(emptyMap())
     val ringStatus: StateFlow<Map<String, RingStatus>> = _ringStatus.asStateFlow()
     private val resetJobs = mutableMapOf<String, Job>()
+    /** When each beacon acknowledged our RING, to notice when it stops ringing elsewhere. */
+    private val rangAt = mutableMapOf<String, Long>()
+
+    init {
+        // A phone stopped by "Found it!", its timeout or another device reports ringing=false:
+        // flip our Stop button back to Ring instead of waiting out the full minute.
+        viewModelScope.launch {
+            scanner.beacons.collect { list ->
+                for (beacon in list) {
+                    val since = rangAt[beacon.id] ?: continue
+                    if (_ringStatus.value[beacon.id] == RingStatus.Ringing && beacon.stoppedRingingSince(since)) {
+                        rangAt.remove(beacon.id)
+                        resetJobs.remove(beacon.id)?.cancel()
+                        setStatus(beacon.id, RingStatus.Idle)
+                    }
+                }
+            }
+        }
+    }
 
     /** e.g. "Wi-Fi 192.168.1.4 · Hotspot 10.42.0.1", or null when on no local network. */
     fun networkSummary(): String? =
@@ -115,10 +134,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     resetLater(beacon.id, 3_000)
                 }
                 ring -> {
+                    rangAt[beacon.id] = System.currentTimeMillis()
                     setStatus(beacon.id, RingStatus.Ringing)
                     resetLater(beacon.id, Ringer.MAX_RING_MS) // the beacon auto-stops after this
                 }
-                else -> setStatus(beacon.id, RingStatus.Idle)
+                else -> {
+                    rangAt.remove(beacon.id)
+                    setStatus(beacon.id, RingStatus.Idle)
+                }
             }
         }
     }

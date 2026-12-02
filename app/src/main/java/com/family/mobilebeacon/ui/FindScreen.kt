@@ -1,5 +1,6 @@
 package com.family.mobilebeacon.ui
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleStartEffect
@@ -123,6 +125,14 @@ private fun BeaconRow(beacon: FoundBeacon, status: RingStatus, onRing: () -> Uni
                 }.joinToString(" · ")
                 if (details.isNotEmpty()) {
                     Text(details, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (beacon.charging == true) {
+                    Text(
+                        "⚡ Connected to charger",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isSystemInDarkTheme()) Color(0xFF81C784) else Color(0xFF2E7D32),
+                        fontWeight = FontWeight.Medium,
+                    )
                 }
                 when (status) {
                     RingStatus.Ringing -> Text("Ringing now…", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)

@@ -20,6 +20,10 @@ data class BeaconInfo(
     val model: String,
     val battery: Int,
     val kind: String = Message.KIND_PHONE,
+    /** Plugged into a charger (null = unknown, e.g. a desktop). */
+    val charging: Boolean? = null,
+    /** Ringing right now, so searchers can update their Ring/Stop button. */
+    val ringing: Boolean? = null,
 )
 
 /**
@@ -98,7 +102,7 @@ class BeaconResponder(
         val me = info()
         when (message) {
             is Message.Discover ->
-                if (message.fromId != me.id) send(s, Message.Here(me.id, me.name, me.model, me.battery, me.kind), from)
+                if (message.fromId != me.id) send(s, Message.Here(me.id, me.name, me.model, me.battery, me.kind, me.charging, me.ringing), from)
             is Message.Ring -> {
                 send(s, Message.Ack(message.msgId, me.id), from)
                 if (firstTime(message.msgId)) onRing(message.fromName)

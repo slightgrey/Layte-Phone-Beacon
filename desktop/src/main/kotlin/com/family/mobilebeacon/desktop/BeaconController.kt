@@ -57,6 +57,8 @@ class BeaconController(
     private val _ringStatus = MutableStateFlow<Map<String, RingStatus>>(emptyMap())
     val ringStatus: StateFlow<Map<String, RingStatus>> = _ringStatus.asStateFlow()
     private val resetJobs = mutableMapOf<String, Job>()
+    /** When each phone acknowledged our RING, to notice when it stops ringing elsewhere. */
+    private val rangAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     private val scanner = BeaconScanner(
         networks = ::activeNetworks,
@@ -93,6 +95,20 @@ class BeaconController(
     fun start(searching: Boolean) {
         responder.start(scope)
         setSearching(searching)
+        // A phone stopped by "Found it!", its timeout or another device reports ringing=false:
+        // switch our Stop button back to Ring instead of waiting out the full minute.
+        scope.launch {
+            beacons.collect { list ->
+                for (beacon in list) {
+                    val since = rangAt[beacon.id] ?: continue
+                    if (_ringStatus.value[beacon.id] == RingStatus.Ringing && beacon.stoppedRingingSince(since)) {
+                        rangAt.remove(beacon.id)
+                        synchronized(resetJobs) { resetJobs.remove(beacon.id) }?.cancel()
+                        setStatus(beacon.id, RingStatus.Idle)
+                    }
+                }
+            }
+        }
     }
 
     fun setSearching(on: Boolean) {
@@ -150,10 +166,14 @@ class BeaconController(
                     resetLater(beacon.id, 3_000)
                 }
                 ring -> {
+                    rangAt[beacon.id] = System.currentTimeMillis()
                     setStatus(beacon.id, RingStatus.Ringing)
                     resetLater(beacon.id, RING_MS) // phones stop by themselves after 60 s
                 }
-                else -> setStatus(beacon.id, RingStatus.Idle)
+                else -> {
+                    rangAt.remove(beacon.id)
+                    setStatus(beacon.id, RingStatus.Idle)
+                }
             }
         }
     }

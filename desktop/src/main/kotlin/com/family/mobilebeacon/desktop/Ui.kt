@@ -308,6 +308,14 @@ private fun BeaconRow(
                 }.joinToString("  ·  ")
                 Text(details, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (beacon.battery >= 0) BatteryBar(beacon.battery)
+                if (beacon.charging == true) {
+                    Text(
+                        "⚡ Connected to charger",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = if (isSystemInDarkTheme()) Color(0xFF81C784) else Color(0xFF2E7D32),
+                    )
+                }
                 when (status) {
                     RingStatus.Ringing -> Text("Ringing now…", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
                     RingStatus.Failed -> Text("No answer, try again", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)

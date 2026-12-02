@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.wifi.WifiManager
 import android.os.BatteryManager
@@ -60,7 +61,16 @@ class BeaconService : Service() {
 
         ringer = Ringer(this) { cancelRingingNotification() }
         responder = BeaconResponder(
-            info = { BeaconInfo(deviceId, deviceName, Build.MODEL ?: "", batteryPercent()) },
+            info = {
+                BeaconInfo(
+                    id = deviceId,
+                    name = deviceName,
+                    model = Build.MODEL ?: "",
+                    battery = batteryPercent(),
+                    charging = isPluggedIn(),
+                    ringing = RingState.ringingFrom.value != null,
+                )
+            },
             onRing = { from -> scope.launch { startRinging(from) } },
             onStop = { scope.launch { ringer.stop() } },
             onBatteryLow = { fromId, fromName, level -> scope.launch { showBatteryAlert(fromId, fromName, level) } },
@@ -234,6 +244,12 @@ class BeaconService : Service() {
         multicastLock = null
         wifiLock = null
     }
+
+    /** Plugged into a charger (AC, USB or wireless), even if already full. */
+    private fun isPluggedIn(): Boolean? =
+        ContextCompat.registerReceiver(
+            this, null, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED,
+        )?.let { it.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0 }
 
     private fun batteryPercent(): Int =
         getSystemService(BatteryManager::class.java)

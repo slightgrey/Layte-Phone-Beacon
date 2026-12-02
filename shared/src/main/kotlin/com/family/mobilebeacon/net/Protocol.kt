@@ -4,6 +4,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
@@ -19,13 +20,18 @@ sealed class Message {
     /** Searcher → broadcast: "which beacons are out there?" */
     data class Discover(val fromId: String) : Message()
 
-    /** Beacon → searcher: reply to [Discover]. [kind] is [KIND_PHONE] or [KIND_DESKTOP]. */
+    /**
+     * Beacon → searcher: reply to [Discover]. [kind] is [KIND_PHONE] or [KIND_DESKTOP].
+     * [charging] and [ringing] are null when the sender is too old to report them (before 1.6).
+     */
     data class Here(
         val id: String,
         val name: String,
         val model: String,
         val battery: Int,
         val kind: String = KIND_PHONE,
+        val charging: Boolean? = null,
+        val ringing: Boolean? = null,
     ) : Message()
 
     /** Searcher → beacon: start ringing. [fromName] is shown on the ringing device. */
@@ -68,6 +74,8 @@ object Protocol {
                     put("t", "here"); put("id", message.id)
                     put("name", message.name.take(MAX_NAME)); put("model", message.model.take(MAX_NAME))
                     put("battery", message.battery); put("kind", message.kind)
+                    message.charging?.let { put("charging", it) }
+                    message.ringing?.let { put("ringing", it) }
                 }
                 is Message.Ring -> {
                     put("t", "ring"); put("msg", message.msgId); put("from", message.fromId)
@@ -102,6 +110,8 @@ object Protocol {
                     model = json.str("model").take(MAX_NAME),
                     battery = json.int("battery") ?: -1,
                     kind = json.str("kind").ifEmpty { Message.KIND_PHONE },
+                    charging = json.bool("charging"),
+                    ringing = json.bool("ringing"),
                 )
                 "ring" -> Message.Ring(json.req("msg"), json.req("from"), json.str("fromName").take(MAX_NAME))
                 "stop" -> Message.Stop(json.req("msg"), json.req("from"))
@@ -122,6 +132,7 @@ object Protocol {
     private fun JsonObject.str(key: String): String =
         (this[key] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.content.orEmpty()
     private fun JsonObject.int(key: String): Int? = (this[key] as? JsonPrimitive)?.intOrNull
+    private fun JsonObject.bool(key: String): Boolean? = (this[key] as? JsonPrimitive)?.booleanOrNull
 
     private fun JsonObject.req(key: String): String {
         val value = str(key)
