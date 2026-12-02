@@ -1,0 +1,116 @@
+package com.family.mobilebeacon.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.family.mobilebeacon.data.Settings
+import com.family.mobilebeacon.net.BeaconScanner
+import com.family.mobilebeacon.net.FoundBeacon
+import com.family.mobilebeacon.net.LocalNet
+import com.family.mobilebeacon.net.NetUtils
+import com.family.mobilebeacon.service.BeaconService
+import com.family.mobilebeacon.service.Ringer
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** Per-beacon state of the Ring button on the searching phone. */
+enum class RingStatus { Idle, Sending, Ringing, Failed }
+
+class MainViewModel(app: Application) : AndroidViewModel(app) {
+    private val settings = Settings(app)
+
+    val name: StateFlow<String> = settings.name.stateIn(viewModelScope, SharingStarted.Eagerly, settings.defaultName)
+    val beaconEnabled: StateFlow<Boolean> = settings.beaconEnabled.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val setupDismissed: StateFlow<Boolean> = settings.setupDismissed.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val serviceRunning: StateFlow<Boolean> = BeaconService.running
+
+    private val scanner = BeaconScanner(app, selfId = { settings.deviceId() }, selfName = { settings.name.first() })
+    val beacons: StateFlow<List<FoundBeacon>> = scanner.beacons
+
+    private val _ringStatus = MutableStateFlow<Map<String, RingStatus>>(emptyMap())
+    val ringStatus: StateFlow<Map<String, RingStatus>> = _ringStatus.asStateFlow()
+    private val resetJobs = mutableMapOf<String, Job>()
+
+    /** e.g. "Wi-Fi 192.168.1.4 · Hotspot 10.42.0.1", or null when on no local network. */
+    fun networkSummary(): String? =
+        NetUtils.localNetworks(getApplication())
+            .filter { it.kind != LocalNet.Kind.OTHER }
+            .joinToString(" · ") {
+                val label = if (it.kind == LocalNet.Kind.WIFI) "Wi-Fi" else "Hotspot"
+                "$label ${it.address.hostAddress}"
+            }
+            .ifEmpty { null }
+
+    fun setBeaconEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settings.setBeaconEnabled(enabled)
+            if (enabled) BeaconService.start(getApplication()) else BeaconService.stop(getApplication())
+        }
+    }
+
+    /** Makes sure the service matches the saved switch (e.g. after the app was force-stopped). */
+    fun syncService() {
+        viewModelScope.launch {
+            if (settings.beaconEnabled.first() && !BeaconService.running.value) {
+                runCatching { BeaconService.start(getApplication()) }
+            }
+        }
+    }
+
+    fun setName(value: String) {
+        viewModelScope.launch { settings.setName(value) }
+    }
+
+    fun dismissSetup() {
+        viewModelScope.launch { settings.setSetupDismissed(true) }
+    }
+
+    fun startScanning() = scanner.start(viewModelScope)
+    fun stopScanning() = scanner.stop()
+    fun refresh() = scanner.refresh(viewModelScope)
+
+    fun ring(beacon: FoundBeacon) = command(beacon, ring = true)
+    fun stopRing(beacon: FoundBeacon) = command(beacon, ring = false)
+
+    private fun command(beacon: FoundBeacon, ring: Boolean) {
+        resetJobs.remove(beacon.id)?.cancel()
+        setStatus(beacon.id, RingStatus.Sending)
+        viewModelScope.launch {
+            val acked = scanner.sendCommand(beacon, ring)
+            when {
+                !acked -> {
+                    setStatus(beacon.id, RingStatus.Failed)
+                    resetLater(beacon.id, 3_000)
+                }
+                ring -> {
+                    setStatus(beacon.id, RingStatus.Ringing)
+                    resetLater(beacon.id, Ringer.MAX_RING_MS) // the beacon auto-stops after this
+                }
+                else -> setStatus(beacon.id, RingStatus.Idle)
+            }
+        }
+    }
+
+    private fun resetLater(id: String, afterMs: Long) {
+        resetJobs[id] = viewModelScope.launch {
+            delay(afterMs)
+            setStatus(id, RingStatus.Idle)
+        }
+    }
+
+    private fun setStatus(id: String, status: RingStatus) {
+        _ringStatus.update { it + (id to status) }
+    }
+
+    override fun onCleared() {
+        scanner.stop()
+    }
+}
