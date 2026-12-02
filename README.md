@@ -1,6 +1,8 @@
-# Layte Beacon: find the family's phones on home Wi-Fi
+# Layte Beacon: Android app to find and ring your family's phones
 
-Ring a misplaced Android phone from any other phone on the same Wi-Fi network or phone hotspot. No internet, account or server is needed.
+An **Android app** that rings a misplaced phone from any other phone on the same Wi-Fi network or phone hotspot. No internet, account or server is needed.
+
+**Platform:** Android 8.0 or newer · **Built with:** Kotlin and Jetpack Compose · **Download:** [latest APK](https://github.com/slightgrey/Layte-Phone-Beacon/releases/latest)
 
 Built by **Vincent Layte** ([GitHub](https://github.com/slightgrey/) · [Website](https://vincelayte.me/) · [Blog](https://blog.vincelayte.me/)). My children put their phones down anywhere and then can't find them, so with one tap any phone in the house can make a lost phone ring loudly, even when it's on silent.
 
@@ -49,3 +51,6 @@ Phones with Beacon ON never broadcast; they only reply. Any phone running the ap
 ## Troubleshooting
 - **No phones show up:** both phones must be on the *same* network (not a guest network). A second router or mesh system (e.g. TP-Link Deco) in **router mode** creates a separate network, so set it to **access-point mode**. Some routers have "AP isolation" / "client isolation", which blocks phones from talking to each other. Turn it off.
 - **Shows up only when the screen is on:** battery restrictions are still active on that phone; see the Setup card.
+
+## License
+MIT, see [LICENSE](LICENSE).
