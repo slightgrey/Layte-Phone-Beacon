@@ -23,7 +23,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.swing)
 }
 
-val appVersion = (findProperty("appVersion") as String?) ?: "1.7.1" // -PappVersion=x.y.z overrides (for testing)
+val appVersion = (findProperty("appVersion") as String?) ?: "1.8.0" // -PappVersion=x.y.z overrides (for testing)
 
 compose.desktop {
     application {

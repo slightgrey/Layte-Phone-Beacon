@@ -98,8 +98,9 @@ class BeaconScanner(
             val receiver = launch { receiveLoop(s) }
             try {
                 val me = selfId()
+                var round = 0L // restarts at 0 after refresh(), so the first round always sweeps
                 while (isActive) {
-                    sendDiscover(s, me)
+                    sendDiscover(s, me, sweep = shouldSweep(round++, interval.value))
                     prune()
                     val current = interval.value
                     // Sleep for the interval, or wake early if it's changed (e.g. the window opened).
@@ -162,12 +163,14 @@ class BeaconScanner(
             }
         }
 
-    private fun sendDiscover(s: DatagramSocket, me: String) {
+    /**
+     * Broadcast every round (cheap, reaches awake phones at once). The direct sweep of every
+     * address, which is what reaches sleeping phones, only when [sweep] is true.
+     */
+    private fun sendDiscover(s: DatagramSocket, me: String, sweep: Boolean) {
         val bytes = Protocol.encode(Message.Discover(me))
         val nets = networks()
-        // Broadcast first (fast, reaches awake phones), then a direct sweep: sleeping
-        // phones often filter broadcasts but still receive packets addressed to them.
-        val targets = Subnets.broadcastAddresses(nets) + Subnets.sweepAddresses(nets)
+        val targets = Subnets.broadcastAddresses(nets) + if (sweep) Subnets.sweepAddresses(nets) else emptyList()
         var failures = 0
         for (address in targets) {
             try {
@@ -217,7 +220,21 @@ class BeaconScanner(
 
     companion object {
         const val DISCOVER_INTERVAL_MS = 2_000L
-        const val STALE_AFTER_MS = 6_500L
+        /** Sleeping phones only answer the direct sweep, so it must run at least this often. */
+        const val SWEEP_EVERY_MS = 6_000L
+        /** Comfortably longer than [SWEEP_EVERY_MS], so a sleeping phone isn't dropped between sweeps. */
+        const val STALE_AFTER_MS = 10_000L
+
+        /**
+         * Whether search round [round] (0 = first) should include the direct sweep, given the
+         * time between rounds. Short intervals (the Find screen's 2 s) sweep every ~6 s; rounds
+         * that are already 6 s or more apart (the desktop tray's 30 s) sweep every time.
+         */
+        fun shouldSweep(round: Long, intervalMs: Long): Boolean {
+            // Rounded down, so the gap between sweeps never exceeds SWEEP_EVERY_MS.
+            val every = maxOf(1L, SWEEP_EVERY_MS / intervalMs.coerceAtLeast(1))
+            return round % every == 0L
+        }
         private const val COMMAND_ATTEMPTS = 3
         private const val COMMAND_RETRY_MS = 500L
     }

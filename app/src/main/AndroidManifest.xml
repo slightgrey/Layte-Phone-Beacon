@@ -6,6 +6,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- No multicast lock is taken any more (1.8), but keep this: Android 14+ only lets a
+         "connectedDevice" foreground service start if the app holds one of a short list of
+         permissions, and this is the one we have. Removing it would stop the beacon. -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 

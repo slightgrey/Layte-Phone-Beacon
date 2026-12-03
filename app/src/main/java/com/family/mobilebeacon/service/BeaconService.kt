@@ -13,7 +13,6 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
-import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.IBinder
@@ -42,8 +41,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /**
- * Keeps the beacon alive in the background: holds Wi-Fi locks so broadcast packets keep
- * arriving with the screen off, runs the [BeaconResponder] and rings via [Ringer].
+ * Keeps the beacon alive in the background: runs the [BeaconResponder] and rings via [Ringer].
+ *
+ * No Wi-Fi locks are held (since 1.8). A sleeping phone filters broadcast packets, but every
+ * searcher also sends DISCOVER straight to each address, and those still arrive. Not holding a
+ * multicast lock also saves the phone waking up for every broadcast on the home network.
  */
 class BeaconService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -52,7 +54,6 @@ class BeaconService : Service() {
     private lateinit var responder: BeaconResponder
     private lateinit var batteryAlerter: LowBatteryAlerter
 
-    private var multicastLock: WifiManager.MulticastLock? = null
     private var offNetworkWarning: Job? = null
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) { scope.launch { checkNetwork() } }
@@ -66,7 +67,6 @@ class BeaconService : Service() {
         }
         override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) { scope.launch { checkNetwork() } }
     }
-    private var wifiLock: WifiManager.WifiLock? = null
 
     @Volatile private var deviceId = ""
     @Volatile private var deviceName = Build.MODEL ?: "Android phone"
@@ -78,7 +78,6 @@ class BeaconService : Service() {
         settings = Settings(this)
         createChannels()
         startInForeground()
-        acquireWifiLocks()
 
         ringer = Ringer(this) { cancelRingingNotification() }
         responder = BeaconResponder(
@@ -129,7 +128,6 @@ class BeaconService : Service() {
         runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networkCallback) }
         getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_NETWORK)
         ringer.stop()
-        releaseWifiLocks()
         scope.cancel()
         super.onDestroy()
     }
@@ -316,27 +314,7 @@ class BeaconService : Service() {
         getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_RING)
     }
 
-    // ---- Wi-Fi / battery ------------------------------------------------------------
-
-    private fun acquireWifiLocks() {
-        val wifi = applicationContext.getSystemService(WifiManager::class.java) ?: return
-        multicastLock = wifi.createMulticastLock("MobileBeacon:discover").apply {
-            setReferenceCounted(false)
-            acquire()
-        }
-        @Suppress("DEPRECATION")
-        wifiLock = wifi.createWifiLock(WifiManager.WIFI_MODE_FULL, "MobileBeacon:wifi").apply {
-            setReferenceCounted(false)
-            acquire()
-        }
-    }
-
-    private fun releaseWifiLocks() {
-        multicastLock?.runCatching { if (isHeld) release() }
-        wifiLock?.runCatching { if (isHeld) release() }
-        multicastLock = null
-        wifiLock = null
-    }
+    // ---- Battery ------------------------------------------------------------------------
 
     /** Plugged into a charger (AC, USB or wireless), even if already full. */
     private fun isPluggedIn(): Boolean? =
