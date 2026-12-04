@@ -33,7 +33,7 @@ enum class MessageStatus { Sending, Delivered, Seen, Failed }
 
 /**
  * The last flash message sent to one phone. "Delivered" stays (waiting for OK) when the phone
- * sends receipts, and "Seen" stays until the next message; the others clear after a few seconds.
+ * sends receipts; every other status, "Seen" included, clears after a few seconds.
  */
 data class MessageState(
     val status: MessageStatus,
@@ -357,14 +357,21 @@ class BeaconController(
         _messageStatus.update { map -> if (map[fromId]?.msgId == msgId) map + (fromId to seen) else map }
         val excerpt = current.text.replace('\n', ' ').let { if (it.length > 60) it.take(57) + "…" else it }
         notify("${current.phoneName} saw your message", "OK was tapped on \"$excerpt\".", false)
+        clearMessageLater(fromId, msgId, alsoSeen = true) // "Seen at …" fades like the other statuses
     }
 
-    private fun clearMessageLater(id: String, msgId: String) {
+    /**
+     * Removes [msgId]'s status line after a few seconds, unless a newer message replaced it.
+     * Only the "seen" timer itself ([alsoSeen]) may remove a Seen line, so an older "not
+     * delivered" timer can't wipe a receipt that came in late.
+     */
+    private fun clearMessageLater(id: String, msgId: String, alsoSeen: Boolean = false) {
         val clear = scope.launch {
             delay(MESSAGE_STATUS_MS)
             _messageStatus.update { map ->
                 val current = map[id]
-                if (current?.msgId == msgId && current.status != MessageStatus.Seen) map - id else map
+                val clearable = current?.msgId == msgId && (alsoSeen || current.status != MessageStatus.Seen)
+                if (clearable) map - id else map
             }
         }
         synchronized(messageClearJobs) { messageClearJobs.put(id, clear) }?.cancel()
