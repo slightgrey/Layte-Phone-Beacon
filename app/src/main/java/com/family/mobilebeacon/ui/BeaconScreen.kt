@@ -2,6 +2,7 @@ package com.family.mobilebeacon.ui
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -213,8 +214,16 @@ private fun fullScreenOk(ctx: Context): Boolean =
 private fun batteryOk(ctx: Context): Boolean =
     ctx.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName)
 
+/** Android Go (low-RAM) phones can't grant "Display over other apps" at all: don't ask there. */
+private fun overlaySupported(ctx: Context): Boolean =
+    !ctx.getSystemService(ActivityManager::class.java).isLowRamDevice
+
+/** "Display over other apps": lets a message from the PC pop up even while the phone is in use. */
+private fun overlayOk(ctx: Context): Boolean = !overlaySupported(ctx) || Settings.canDrawOverlays(ctx)
+
 @Suppress("UNUSED_PARAMETER") // tick forces re-evaluation on resume
-private fun allRequiredDone(ctx: Context, tick: Int) = notificationsOk(ctx) && fullScreenOk(ctx) && batteryOk(ctx)
+private fun allRequiredDone(ctx: Context, tick: Int) =
+    notificationsOk(ctx) && fullScreenOk(ctx) && batteryOk(ctx) && overlayOk(ctx)
 
 @SuppressLint("BatteryLife") // Required: the beacon must keep listening while the phone sleeps.
 @Composable
@@ -227,6 +236,7 @@ private fun SetupCard(resumeTick: Int, onDismiss: () -> Unit) {
     val notif = remember(tick) { notificationsOk(ctx) }
     val full = remember(tick) { fullScreenOk(ctx) }
     val battery = remember(tick) { batteryOk(ctx) }
+    val overlay = remember(tick) { overlayOk(ctx) }
 
     // Ask for notifications right away on first launch.
     LaunchedEffect(Unit) {
@@ -255,13 +265,22 @@ private fun SetupCard(resumeTick: Int, onDismiss: () -> Unit) {
             SetupItem("Don't restrict battery", "Otherwise the phone stops listening when it sleeps.", battery) {
                 ctx.openSettings(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
             }
+            if (overlaySupported(ctx)) {
+                SetupItem(
+                    "Show messages on top",
+                    "Lets messages from the PC pop up even while the phone is in use. Turn on \"Display over other apps\".",
+                    overlay,
+                ) {
+                    ctx.openSettings(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+                }
+            }
 
             Text(oemHint(), style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = {
                     ctx.openSettings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
                 }) { Text("Open app settings") }
-                if (notif && full && battery) {
+                if (notif && full && battery && overlay) {
                     TextButton(onClick = onDismiss) { Text("Done") }
                 }
             }
@@ -302,7 +321,8 @@ private fun oemHint(): String {
         "samsung" in maker -> "Samsung: Settings → Battery → Background usage limits → make sure Layte Beacon is NOT in " +
             "\"Sleeping\" or \"Deep sleeping\" apps. In app settings → Battery choose \"Unrestricted\"."
         "xiaomi" in maker || "redmi" in maker || "poco" in maker -> "Xiaomi: in app settings turn ON \"Autostart\" and set " +
-            "Battery saver to \"No restrictions\"." +
+            "Battery saver to \"No restrictions\". Under Other permissions allow \"Display pop-up windows while " +
+            "running in the background\" so messages from the PC can pop up." +
             " Also lock it in recent apps (pull down on its card) so \"Clear all\" doesn't stop it."
         "oppo" in maker || "realme" in maker || "oneplus" in maker -> "OPPO/realme/OnePlus: in app settings allow " +
             "\"Auto launch\" / \"Allow background activity\"." +

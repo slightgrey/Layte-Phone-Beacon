@@ -28,8 +28,8 @@ android {
         applicationId = "com.family.mobilebeacon"
         minSdk = 26
         targetSdk = 36
-        versionCode = (findProperty("appVersionCode") as String?)?.toInt() ?: 10 // -P overrides are for update testing
-        versionName = (findProperty("appVersionName") as String?) ?: "1.8"
+        versionCode = (findProperty("appVersionCode") as String?)?.toInt() ?: 11 // -P overrides are for update testing
+        versionName = (findProperty("appVersionName") as String?) ?: "1.9"
     }
 
     signingConfigs {

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -47,6 +48,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.family.mobilebeacon.net.FoundBeacon
+import com.family.mobilebeacon.net.Protocol
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -73,6 +75,7 @@ fun BeaconTheme(content: @Composable () -> Unit) {
 fun MainScreen(controller: BeaconController, updater: DesktopUpdater, settings: DesktopSettings) {
     val beacons by controller.beacons.collectAsState()
     val status by controller.ringStatus.collectAsState()
+    val messageStatus by controller.messageStatus.collectAsState()
     val alerts by controller.alerts.collectAsState()
     val now by produceState(System.currentTimeMillis()) {
         while (true) {
@@ -96,10 +99,12 @@ fun MainScreen(controller: BeaconController, updater: DesktopUpdater, settings: 
                 BeaconRow(
                     beacon = beacon,
                     status = status[beacon.id] ?: RingStatus.Idle,
+                    messageStatus = messageStatus[beacon.id],
                     network = controller.networkOf(beacon)?.label,
                     secondsAgo = ((now - beacon.lastSeenMs) / 1000).coerceAtLeast(0),
                     onRing = { controller.ring(beacon) },
                     onStop = { controller.stopRing(beacon) },
+                    onMessage = { text -> controller.sendMessage(beacon, text) },
                 )
             }
         }
@@ -296,11 +301,21 @@ private fun EmptyState() {
 private fun BeaconRow(
     beacon: FoundBeacon,
     status: RingStatus,
+    messageStatus: MessageStatus?,
     network: String?,
     secondsAgo: Long,
     onRing: () -> Unit,
     onStop: () -> Unit,
+    onMessage: (String) -> Unit,
 ) {
+    var composing by remember { mutableStateOf(false) }
+    if (composing) {
+        MessageDialog(
+            phoneName = beacon.name,
+            onSend = { composing = false; onMessage(it) },
+            onCancel = { composing = false },
+        )
+    }
     Card(Modifier.fillMaxWidth()) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(if (beacon.canRing) "📱" else "💻", fontSize = 28.sp)
@@ -327,8 +342,32 @@ private fun BeaconRow(
                     RingStatus.Failed -> Text("No answer, try again", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                     else -> Unit
                 }
+                when (messageStatus) {
+                    MessageStatus.Sending -> Text("Sending message…", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    MessageStatus.Delivered -> Text(
+                        "✓ Message delivered",
+                        color = if (isSystemInDarkTheme()) Color(0xFF81C784) else Color(0xFF2E7D32),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    MessageStatus.Failed -> Text("Message not delivered, try again", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    null -> Unit
+                }
+                if (beacon.canRing && !beacon.canMessage) {
+                    Text(
+                        "Update Layte Beacon on this phone to send it messages",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             }
             Spacer(Modifier.width(12.dp))
+            if (beacon.canRing) {
+                OutlinedButton(
+                    onClick = { composing = true },
+                    enabled = beacon.canMessage && messageStatus != MessageStatus.Sending,
+                ) { Text("Message") }
+                Spacer(Modifier.width(8.dp))
+            }
             when {
                 !beacon.canRing -> Text("Computer", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 status == RingStatus.Sending -> CircularProgressIndicator(Modifier.size(32.dp))
@@ -340,6 +379,41 @@ private fun BeaconRow(
             }
         }
     }
+}
+
+/** Write a flash message: it pops up on the phone until someone taps OK. */
+@Composable
+private fun MessageDialog(phoneName: String, onSend: (String) -> Unit, onCancel: () -> Unit) {
+    var text by remember { mutableStateOf("") }
+    val canSend = text.isNotBlank()
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("Message to $phoneName") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "It pops up on the phone and beeps, even on Do Not Disturb, until someone taps OK.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.take(Protocol.MAX_TEXT) },
+                    placeholder = { Text("e.g. Dinner is ready!") },
+                    minLines = 3,
+                    maxLines = 6,
+                    supportingText = { Text("${text.length} / ${Protocol.MAX_TEXT}") },
+                    modifier = Modifier.width(420.dp),
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onSend(text.trim()) }, enabled = canSend) { Text("Send") }
+        },
+        dismissButton = {
+            TextButton(onClick = onCancel) { Text("Cancel") }
+        },
+    )
 }
 
 @Composable

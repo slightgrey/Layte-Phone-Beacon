@@ -32,6 +32,8 @@ sealed class Message {
         val kind: String = KIND_PHONE,
         val charging: Boolean? = null,
         val ringing: Boolean? = null,
+        /** Can show flash messages (1.9+); null from older apps, which would drop them. */
+        val messages: Boolean? = null,
     ) : Message()
 
     /** Searcher → beacon: start ringing. [fromName] is shown on the ringing device. */
@@ -42,6 +44,9 @@ sealed class Message {
 
     /** A beacon whose battery is low → every other beacon: "please charge me". */
     data class BatteryLow(val msgId: String, val fromId: String, val fromName: String, val level: Int) : Message()
+
+    /** PC → phone: show [text] in a popup until someone taps OK. */
+    data class Flash(val msgId: String, val fromId: String, val fromName: String, val text: String) : Message()
 
     /** Receiver → sender: command [msgId] was received. */
     data class Ack(val msgId: String, val id: String) : Message()
@@ -61,6 +66,15 @@ object Protocol {
     /** Keep datagrams well under a typical MTU. */
     const val MAX_PACKET = 1024
     private const val MAX_NAME = 40
+    /** Longest flash message. Even all 3-byte characters stay well under [MAX_PACKET]. */
+    const val MAX_TEXT = 200
+
+    /** Trims a flash message to what fits: no control characters but newlines, at most [MAX_TEXT] chars. */
+    fun cleanText(text: String): String {
+        val cut = text.replace("\r\n", "\n").filter { it == '\n' || !it.isISOControl() }.take(MAX_TEXT)
+        // Don't leave half an emoji at the end.
+        return (if (cut.lastOrNull()?.isHighSurrogate() == true) cut.dropLast(1) else cut).trim()
+    }
 
     fun encode(message: Message): ByteArray {
         val json = buildJsonObject {
@@ -76,6 +90,11 @@ object Protocol {
                     put("battery", message.battery); put("kind", message.kind)
                     message.charging?.let { put("charging", it) }
                     message.ringing?.let { put("ringing", it) }
+                    message.messages?.let { put("msgs", it) }
+                }
+                is Message.Flash -> {
+                    put("t", "flash"); put("msg", message.msgId); put("from", message.fromId)
+                    put("fromName", message.fromName.take(MAX_NAME)); put("text", cleanText(message.text))
                 }
                 is Message.Ring -> {
                     put("t", "ring"); put("msg", message.msgId); put("from", message.fromId)
@@ -112,6 +131,13 @@ object Protocol {
                     kind = json.str("kind").ifEmpty { Message.KIND_PHONE },
                     charging = json.bool("charging"),
                     ringing = json.bool("ringing"),
+                    messages = json.bool("msgs"),
+                )
+                "flash" -> Message.Flash(
+                    msgId = json.req("msg"),
+                    fromId = json.req("from"),
+                    fromName = json.str("fromName").take(MAX_NAME),
+                    text = cleanText(json.str("text")).also { require(it.isNotEmpty()) { "empty text" } },
                 )
                 "ring" -> Message.Ring(json.req("msg"), json.req("from"), json.str("fromName").take(MAX_NAME))
                 "stop" -> Message.Stop(json.req("msg"), json.req("from"))

@@ -27,6 +27,9 @@ import java.time.format.DateTimeFormatter
 
 enum class RingStatus { Idle, Sending, Ringing, Failed }
 
+/** Progress of a flash message to one phone. Cleared a few seconds after it finishes. */
+enum class MessageStatus { Sending, Delivered, Failed }
+
 /** A "please charge me" message received from a phone. */
 data class BatteryAlert(val fromId: String, val name: String, val level: Int, val time: LocalTime)
 
@@ -63,6 +66,10 @@ class BeaconController(
     private val resetJobs = mutableMapOf<String, Job>()
     /** When each phone acknowledged our RING, to notice when it stops ringing elsewhere. */
     private val rangAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    private val _messageStatus = MutableStateFlow<Map<String, MessageStatus>>(emptyMap())
+    val messageStatus: StateFlow<Map<String, MessageStatus>> = _messageStatus.asStateFlow()
+    private val messageClearJobs = mutableMapOf<String, Job>()
 
     private val scanner = BeaconScanner(
         networks = ::activeNetworks,
@@ -269,6 +276,22 @@ class BeaconController(
         }
     }
 
+    /** Sends a flash message that pops up on [beacon] until someone taps OK. */
+    fun sendMessage(beacon: FoundBeacon, text: String) {
+        val id = beacon.id
+        synchronized(messageClearJobs) { messageClearJobs.remove(id) }?.cancel()
+        _messageStatus.update { it + (id to MessageStatus.Sending) }
+        scope.launch {
+            val acked = scanner.sendFlash(beacon, text)
+            _messageStatus.update { it + (id to if (acked) MessageStatus.Delivered else MessageStatus.Failed) }
+            val clear = launch {
+                delay(MESSAGE_STATUS_MS)
+                _messageStatus.update { it - id }
+            }
+            synchronized(messageClearJobs) { messageClearJobs[id] = clear }
+        }
+    }
+
     private fun resetLater(id: String, afterMs: Long) {
         val job = scope.launch {
             delay(afterMs)
@@ -297,5 +320,6 @@ class BeaconController(
         const val MAX_ALERTS = 20
         const val RING_MS = 60_000L
         const val TRAY_SEARCH_MS = 30_000L
+        const val MESSAGE_STATUS_MS = 5_000L
     }
 }

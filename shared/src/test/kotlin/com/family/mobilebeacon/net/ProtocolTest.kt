@@ -101,6 +101,44 @@ class ProtocolTest {
         assertEquals(m, roundTrip(m))
     }
 
+    // ---- Flash messages (1.9) ---------------------------------------------------------------
+
+    @Test fun flashRoundTrip() {
+        val m = Message.Flash("m1", "pc", "Dad's PC", "Dinner is ready!\nCome down 🍝")
+        assertEquals(m, roundTrip(m))
+    }
+
+    @Test fun flashTextIsTruncated() {
+        val decoded = roundTrip(Message.Flash("m1", "pc", "PC", "x".repeat(500))) as Message.Flash
+        assertEquals(Protocol.MAX_TEXT, decoded.text.length)
+    }
+
+    @Test fun longestFlashFitsInOnePacket() {
+        // Worst realistic case: 3-byte characters and quotes that JSON must escape.
+        val text = "家\"".repeat(Protocol.MAX_TEXT)
+        val bytes = Protocol.encode(Message.Flash("x".repeat(36), "y".repeat(36), "z".repeat(60), text))
+        assertTrue("${bytes.size} bytes", bytes.size <= Protocol.MAX_PACKET)
+        assertTrue(Protocol.decode(bytes) is Message.Flash)
+    }
+
+    @Test fun flashDropsControlCharactersAndHalfEmoji() {
+        assertEquals("ab\nc", Protocol.cleanText("a\u0000b\r\nc\u0007"))
+        val cut = Protocol.cleanText("x".repeat(Protocol.MAX_TEXT - 1) + "📱")
+        assertEquals(Protocol.MAX_TEXT - 1, cut.length)
+    }
+
+    @Test fun emptyFlashIsRejected() {
+        val json = """{"app":"mobilebeacon","v":1,"t":"flash","msg":"m","from":"pc","fromName":"PC","text":"  "}"""
+        assertNull(Protocol.decode(json.toByteArray()))
+    }
+
+    @Test fun messagesFlagRoundTripsAndIsNullFromOlderPhones() {
+        val m = Message.Here("p1", "Mia's phone", "Pixel", 55, messages = true)
+        assertEquals(m, roundTrip(m))
+        val old = """{"app":"mobilebeacon","v":1,"t":"here","id":"p1","name":"n","battery":5}"""
+        assertNull((Protocol.decode(old.toByteArray()) as Message.Here).messages)
+    }
+
     @Test fun nullAndWrongTypesAreRejectedNotCrashing() {
         listOf(
             """{"app":"mobilebeacon","t":"discover","from":null}""",

@@ -24,6 +24,9 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
+    <!-- Messages from the PC: "Display over other apps" lets the popup open while the phone is in use -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
     <!-- Built-in updates: download the new APK from GitHub and install it over this one -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
@@ -66,6 +69,16 @@
             android:showWhenLocked="true"
             android:turnScreenOn="true"
             android:taskAffinity=".battery" />
+
+        <activity
+            android:name=".ui.FlashMessageActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@style/Theme.MobileBeacon.Popup"
+            android:taskAffinity=".flash" />
 
         <service
             android:name=".service.BeaconService"

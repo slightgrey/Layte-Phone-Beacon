@@ -28,6 +28,7 @@ import com.family.mobilebeacon.net.BeaconResponder
 import com.family.mobilebeacon.net.LocalNet
 import com.family.mobilebeacon.net.NetUtils
 import com.family.mobilebeacon.ui.BatteryAlertActivity
+import com.family.mobilebeacon.ui.FlashMessageActivity
 import com.family.mobilebeacon.ui.RingingActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -53,6 +54,7 @@ class BeaconService : Service() {
     private lateinit var ringer: Ringer
     private lateinit var responder: BeaconResponder
     private lateinit var batteryAlerter: LowBatteryAlerter
+    private lateinit var flashAlerter: FlashAlerter
 
     private var offNetworkWarning: Job? = null
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
@@ -80,6 +82,7 @@ class BeaconService : Service() {
         startInForeground()
 
         ringer = Ringer(this) { cancelRingingNotification() }
+        flashAlerter = FlashAlerter(this)
         responder = BeaconResponder(
             info = {
                 BeaconInfo(
@@ -89,12 +92,14 @@ class BeaconService : Service() {
                     battery = batteryPercent(),
                     charging = isPluggedIn(),
                     ringing = RingState.ringingFrom.value != null,
+                    messages = true,
                 )
             },
             onRing = { from -> scope.launch { startRinging(from) } },
             onStop = { scope.launch { ringer.stop() } },
             onBatteryLow = { fromId, fromName, level -> scope.launch { showBatteryAlert(fromId, fromName, level) } },
             log = { Log.i("BeaconResponder", it) },
+            onFlash = { from, _, text -> scope.launch { showFlash(from, text) } },
         )
         batteryAlerter = LowBatteryAlerter(
             context = this,
@@ -117,6 +122,12 @@ class BeaconService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP_RING -> ringer.stop()
+            ACTION_FLASH_OK -> {
+                flashAlerter.stop()
+                getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_FLASH)
+                FlashState.dismiss() // closes the popup if OK was tapped on the notification
+            }
+            ACTION_FLASH_DISMISSED -> flashAlerter.stop()
         }
         return START_STICKY
     }
@@ -128,6 +139,7 @@ class BeaconService : Service() {
         runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networkCallback) }
         getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_NETWORK)
         ringer.stop()
+        flashAlerter.stop()
         scope.cancel()
         super.onDestroy()
     }
@@ -166,6 +178,15 @@ class BeaconService : Service() {
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_BATTERY, "Low battery alerts", NotificationManager.IMPORTANCE_HIGH).apply {
                 description = "Another phone in the family is running out of battery"
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_FLASH, "Messages from PC", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "A message sent from Layte Beacon on a computer, shown until you tap OK"
+                setSound(null, null) // FlashAlerter pips on the alarm stream itself
+                enableVibration(false)
+                setBypassDnd(true)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
         )
@@ -310,6 +331,55 @@ class BeaconService : Service() {
         }
     }
 
+    /**
+     * A message from the PC: popup + pips until OK. Marked as an alarm so Do Not Disturb (with
+     * its default "alarms allowed") neither silences the pips nor hides the popup.
+     */
+    private fun showFlash(fromName: String, text: String) {
+        val from = fromName.ifBlank { "the PC" }
+        val popup = FlashMessageActivity.intent(this, from, text, System.currentTimeMillis())
+        val open = PendingIntent.getActivity(
+            this, NOTIFICATION_FLASH, popup,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val ok = PendingIntent.getService(
+            this, NOTIFICATION_FLASH, flashOkIntent(this),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val dismissed = PendingIntent.getService(
+            this, NOTIFICATION_FLASH + 1, Intent(this, BeaconService::class.java).setAction(ACTION_FLASH_DISMISSED),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val notification = NotificationCompat.Builder(this, CHANNEL_FLASH)
+            .setSmallIcon(R.drawable.ic_beacon)
+            .setContentTitle("Message from $from")
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setFullScreenIntent(open, true)
+            .setContentIntent(open)
+            .setDeleteIntent(dismissed)
+            .addAction(0, "OK", ok)
+            .build()
+        try {
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_FLASH, notification)
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Notifications not allowed: ${e.message}")
+        }
+        flashAlerter.start()
+        // With "Display over other apps" Android lets us open the popup straight away, even while
+        // the phone is in use. Without it, the full-screen notification above does its best.
+        if (android.provider.Settings.canDrawOverlays(this)) {
+            try {
+                startActivity(popup)
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "Can't open message popup: ${e.message}")
+            }
+        }
+    }
+
     private fun cancelRingingNotification() {
         getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_RING)
     }
@@ -337,7 +407,11 @@ class BeaconService : Service() {
         private const val NOTIFICATION_BATTERY_BASE = 1_000
         private const val NOTIFICATION_STATUS = 1
         private const val NOTIFICATION_RING = 2
+        private const val NOTIFICATION_FLASH = 4
+        private const val CHANNEL_FLASH = "pc_messages"
         private const val ACTION_STOP_RING = "com.family.mobilebeacon.STOP_RING"
+        private const val ACTION_FLASH_OK = "com.family.mobilebeacon.FLASH_OK"
+        private const val ACTION_FLASH_DISMISSED = "com.family.mobilebeacon.FLASH_DISMISSED"
 
         private val _running = MutableStateFlow(false)
         /** True while the service is up and listening. */
@@ -353,5 +427,9 @@ class BeaconService : Service() {
 
         fun stopRingIntent(context: Context): Intent =
             Intent(context, BeaconService::class.java).setAction(ACTION_STOP_RING)
+
+        /** OK on a message from the PC: stop the pips and clear its notification. */
+        fun flashOkIntent(context: Context): Intent =
+            Intent(context, BeaconService::class.java).setAction(ACTION_FLASH_OK)
     }
 }

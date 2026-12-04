@@ -3,4 +3,12 @@
     <style name="Theme.MobileBeacon" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@android:color/white</item>
     </style>
+
+    <!-- Flash message popup: see-through window; the popup dims the screen itself. -->
+    <style name="Theme.MobileBeacon.Popup" parent="Theme.MobileBeacon">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation.Dialog</item>
+    </style>
 </resources>

@@ -35,9 +35,14 @@ data class FoundBeacon(
     val charging: Boolean? = null,
     /** Ringing right now; null if the device doesn't report it (app before 1.6). */
     val ringing: Boolean? = null,
+    /** Shows flash messages; null if the device doesn't report it (app before 1.9). */
+    val messages: Boolean? = null,
 ) {
     /** Desktops listen for alerts but can't ring. */
     val canRing: Boolean get() = kind != Message.KIND_DESKTOP
+
+    /** Phones from 1.9 show flash messages; older ones would silently drop them. */
+    val canMessage: Boolean get() = messages == true
 
     /**
      * True if this device has reported "not ringing" in a reply that arrived well after we
@@ -141,6 +146,13 @@ class BeaconScanner(
         return sendWithAck(target) { msgId -> Message.BatteryLow(msgId, me, name, level) }
     }
 
+    /** Sends a flash message to [target]. Returns true if the phone acknowledged it. */
+    suspend fun sendFlash(target: FoundBeacon, text: String): Boolean {
+        val me = selfId()
+        val name = selfName()
+        return sendWithAck(target) { msgId -> Message.Flash(msgId, me, name, text) }
+    }
+
     private suspend fun sendWithAck(target: FoundBeacon, build: (msgId: String) -> Message): Boolean =
         withContext(Dispatchers.IO) {
             val s = socket ?: return@withContext false
@@ -205,7 +217,7 @@ class BeaconScanner(
     private fun upsert(here: Message.Here, address: InetAddress) {
         val found = FoundBeacon(
             here.id, here.name, here.model, here.battery, address, System.currentTimeMillis(),
-            here.kind, here.charging, here.ringing,
+            here.kind, here.charging, here.ringing, here.messages,
         )
         _beacons.update { list ->
             (list.filterNot { it.id == here.id } + found).sortedBy { it.name.lowercase() }

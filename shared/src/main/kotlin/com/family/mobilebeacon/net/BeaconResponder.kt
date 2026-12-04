@@ -24,6 +24,8 @@ data class BeaconInfo(
     val charging: Boolean? = null,
     /** Ringing right now, so searchers can update their Ring/Stop button. */
     val ringing: Boolean? = null,
+    /** Shows flash messages from the PC (phones from 1.9). */
+    val messages: Boolean? = null,
 )
 
 /**
@@ -33,6 +35,8 @@ data class BeaconInfo(
  * @param reuseAddress keep true on Android (fast rebind after a restart). On Windows,
  *   SO_REUSEADDR lets a second process share the port, so the desktop app passes false.
  * @param onBound called with true once listening, or false if the port couldn't be opened.
+ * @param onFlash shows a flash message. Null (the desktop) means flash messages aren't
+ *   acknowledged, so a sender sees them as not delivered.
  */
 class BeaconResponder(
     private val info: () -> BeaconInfo,
@@ -42,6 +46,7 @@ class BeaconResponder(
     private val log: (String) -> Unit = {},
     private val reuseAddress: Boolean = true,
     private val onBound: (Boolean) -> Unit = {},
+    private val onFlash: ((fromName: String, msgId: String, text: String) -> Unit)? = null,
 ) {
     @Volatile private var socket: DatagramSocket? = null
     private var job: Job? = null
@@ -102,7 +107,7 @@ class BeaconResponder(
         val me = info()
         when (message) {
             is Message.Discover ->
-                if (message.fromId != me.id) send(s, Message.Here(me.id, me.name, me.model, me.battery, me.kind, me.charging, me.ringing), from)
+                if (message.fromId != me.id) send(s, Message.Here(me.id, me.name, me.model, me.battery, me.kind, me.charging, me.ringing, me.messages), from)
             is Message.Ring -> {
                 send(s, Message.Ack(message.msgId, me.id), from)
                 if (firstTime(message.msgId)) onRing(message.fromName)
@@ -116,6 +121,11 @@ class BeaconResponder(
                 if (message.fromId != me.id && firstTime(message.msgId)) {
                     onBatteryLow(message.fromId, message.fromName, message.level)
                 }
+            }
+            is Message.Flash -> {
+                val show = onFlash ?: return
+                send(s, Message.Ack(message.msgId, me.id), from)
+                if (firstTime(message.msgId)) show(message.fromName, message.msgId, message.text)
             }
             is Message.Here, is Message.Ack -> Unit // meant for searchers
         }
