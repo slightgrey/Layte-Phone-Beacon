@@ -1,9 +1,11 @@
 package com.family.mobilebeacon.desktop
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,7 +14,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -23,11 +24,14 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
@@ -45,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.family.mobilebeacon.net.FoundBeacon
@@ -84,35 +89,71 @@ fun MainScreen(controller: BeaconController, updater: DesktopUpdater, settings: 
         }
     }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        UpdateBanner(updater, showIdle = false)
-        Header(controller)
-        if (alerts.isNotEmpty()) AlertsCard(alerts, onDismiss = controller::dismissAlerts)
+    val offline by controller.offline.collectAsState()
+    val updateState by updater.state.collectAsState()
+    var page by remember { mutableStateOf(Page.Phones) }
+    // Each tab keeps its own scroll position.
+    val scrolls = remember { Page.entries.associateWith { ScrollState(0) } }
 
-        if (beacons.isEmpty()) {
-            EmptyState()
-        } else {
-            for (beacon in beacons) {
-                BeaconRow(
-                    beacon = beacon,
-                    status = status[beacon.id] ?: RingStatus.Idle,
-                    messageStatus = messageStatus[beacon.id],
-                    network = controller.networkOf(beacon)?.label,
-                    secondsAgo = ((now - beacon.lastSeenMs) / 1000).coerceAtLeast(0),
-                    onRing = { controller.ring(beacon) },
-                    onStop = { controller.stopRing(beacon) },
-                    onMessage = { text -> controller.sendMessage(beacon, text) },
+    Column(Modifier.fillMaxSize()) {
+        // Always visible: the title, and anything that needs attention whatever tab is open.
+        Column(
+            Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            TitleBar(controller)
+            UpdateBanner(updater, showIdle = false)
+            FirewallWarning(controller)
+            if (alerts.isNotEmpty()) AlertsCard(alerts, onDismiss = controller::dismissAlerts)
+        }
+
+        PrimaryTabRow(selectedTabIndex = page.ordinal) {
+            for (p in Page.entries) {
+                val label = when (p) {
+                    Page.Phones -> if (beacons.isEmpty()) "Phones" else "Phones (${beacons.size})"
+                    Page.Offline -> if (offline.isEmpty()) "Offline" else "Offline (${offline.size})"
+                    Page.Updates -> if (updateState is DesktopUpdateState.Available) "Updates •" else "Updates"
+                    else -> p.label
+                }
+                Tab(
+                    selected = page == p,
+                    onClick = { page = p },
+                    text = { Text(label, maxLines = 1, softWrap = false) },
                 )
             }
         }
 
-        OfflineCard(controller)
-        ThisPcCard(controller, settings)
-        UpdatesCard(updater, settings)
+        Column(
+            Modifier.fillMaxSize().verticalScroll(scrolls.getValue(page)).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            when (page) {
+                Page.Phones -> {
+                    NetworkBar(controller)
+                    if (beacons.isEmpty()) {
+                        EmptyState()
+                    } else {
+                        PhoneList(
+                            beacons = beacons,
+                            ringStatus = status,
+                            messageStatus = messageStatus,
+                            now = now,
+                            controller = controller,
+                        )
+                    }
+                }
+                Page.Offline -> OfflineCard(controller)
+                Page.LowBattery -> LowBatteryMessageCard(controller)
+                Page.ThisPc -> ThisPcCard(controller, settings)
+                Page.Updates -> UpdatesCard(updater, settings)
+            }
+        }
     }
+}
+
+/** The tabs along the top of the window. */
+private enum class Page(val label: String) {
+    Phones("Phones"), Offline("Offline"), LowBattery("Low battery"), ThisPc("This PC"), Updates("Updates"),
 }
 
 /** Banner for an available / in-progress update. With [showIdle] it also shows up-to-date states. */
@@ -181,31 +222,69 @@ private fun UpdatesCard(updater: DesktopUpdater, settings: DesktopSettings) {
 }
 
 @Composable
-private fun Header(controller: BeaconController) {
-    val networks by controller.networks.collectAsState()
-    val selected by controller.selectedNetwork.collectAsState()
+private fun TitleBar(controller: BeaconController) {
     val listening by controller.listening.collectAsState()
-    val firewallAllowed by controller.firewallAllowed.collectAsState()
-    var menuOpen by remember { mutableStateOf(false) }
-
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text("Layte Beacon", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("Layte Beacon", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Text(
-                "Phones on your network with Beacon ON",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                when (listening) {
+                    true -> "● Listening for alerts from phones"
+                    false -> "● Can't listen for alerts: UDP port 45454 is busy. Is another copy of Layte Beacon running?"
+                    null -> "● Starting…"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (listening == false) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        OutlinedButton(onClick = controller::refresh) { Text("Refresh") }
+        OutlinedButton(onClick = controller::refresh, modifier = Modifier.height(CompactButtonHeight), contentPadding = CompactButtonPadding) {
+            Text("Refresh")
+        }
     }
+}
+
+/** Shown above the tabs while Windows Firewall blocks phones from reaching this PC. */
+@Composable
+private fun FirewallWarning(controller: BeaconController) {
+    val firewallAllowed by controller.firewallAllowed.collectAsState()
+    if (firewallAllowed) return
+    Card(
+        Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.errorContainer,
+            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        ),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Phones can't reach this PC yet", fontWeight = FontWeight.Bold)
+            Text(
+                "Windows Firewall is blocking them, so this PC won't get low-battery alerts and won't " +
+                    "show up on the phones. Allowing it needs admin rights once (only UDP port 45454, " +
+                    "only on Private networks).",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Button(onClick = controller::allowThroughFirewall) { Text("Allow in firewall") }
+        }
+    }
+}
+
+/** "Search on: [network ▾]" at the top of the Phones tab. */
+@Composable
+private fun NetworkBar(controller: BeaconController) {
+    val networks by controller.networks.collectAsState()
+    val selected by controller.selectedNetwork.collectAsState()
+    var menuOpen by remember { mutableStateOf(false) }
 
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Search on:", style = MaterialTheme.typography.labelLarge)
         Box {
             val current = networks.firstOrNull { it.name == selected }?.label
                 ?: if (selected.isEmpty()) "All networks (${networks.size})" else "Not connected"
-            OutlinedButton(onClick = { menuOpen = true }) { Text("$current  ▾") }
+            OutlinedButton(
+                onClick = { menuOpen = true },
+                modifier = Modifier.height(CompactButtonHeight),
+                contentPadding = CompactButtonPadding,
+            ) { Text("$current  ▾", maxLines = 1) }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                 DropdownMenuItem(
                     text = { Text("All networks") },
@@ -227,35 +306,6 @@ private fun Header(controller: BeaconController) {
             style = MaterialTheme.typography.bodySmall,
         )
     }
-    if (!firewallAllowed) {
-        Card(
-            Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.errorContainer,
-                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-            ),
-        ) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Phones can't reach this PC yet", fontWeight = FontWeight.Bold)
-                Text(
-                    "Windows Firewall is blocking them, so this PC won't get low-battery alerts and won't " +
-                        "show up on the phones. Allowing it needs admin rights once (only UDP port 45454, " +
-                        "only on Private networks).",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Button(onClick = controller::allowThroughFirewall) { Text("Allow in firewall") }
-            }
-        }
-    }
-    Text(
-        when (listening) {
-            true -> "● Listening for low-battery alerts from phones."
-            false -> "● Can't listen for alerts: UDP port 45454 is busy. Is another copy of Layte Beacon running?"
-            null -> "● Starting…"
-        },
-        style = MaterialTheme.typography.bodySmall,
-        color = if (listening == false) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-    )
 }
 
 @Composable
@@ -281,11 +331,11 @@ private fun AlertsCard(alerts: List<BatteryAlert>, onDismiss: () -> Unit) {
 private fun EmptyState() {
     Card(Modifier.fillMaxWidth()) {
         Column(
-            Modifier.fillMaxWidth().padding(32.dp),
+            Modifier.fillMaxWidth().padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            CircularProgressIndicator()
+            CircularProgressIndicator(Modifier.size(32.dp))
             Text("Searching…", style = MaterialTheme.typography.titleMedium)
             Text(
                 "No phones found yet. Make sure they have Beacon switched ON and are on the same network as " +
@@ -297,11 +347,44 @@ private fun EmptyState() {
     }
 }
 
+private val CompactButtonHeight = 32.dp
+private val CompactButtonPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+
+/** All found phones (and PCs) in one card, one slim row each. */
 @Composable
-private fun BeaconRow(
+private fun PhoneList(
+    beacons: List<FoundBeacon>,
+    ringStatus: Map<String, RingStatus>,
+    messageStatus: Map<String, MessageState>,
+    now: Long,
+    controller: BeaconController,
+) {
+    Card(Modifier.fillMaxWidth()) {
+        beacons.forEachIndexed { index, beacon ->
+            if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 12.dp))
+            PhoneRow(
+                beacon = beacon,
+                status = ringStatus[beacon.id] ?: RingStatus.Idle,
+                messageStatus = messageStatus[beacon.id],
+                network = controller.networkOf(beacon)?.label,
+                secondsAgo = ((now - beacon.lastSeenMs) / 1000).coerceAtLeast(0),
+                onRing = { controller.ring(beacon) },
+                onStop = { controller.stopRing(beacon) },
+                onMessage = { text -> controller.sendMessage(beacon, text) },
+            )
+        }
+    }
+}
+
+/**
+ * One phone in two short lines: name and battery, then model · network · last seen.
+ * A third line appears only while something is happening (ringing, a message).
+ */
+@Composable
+private fun PhoneRow(
     beacon: FoundBeacon,
     status: RingStatus,
-    messageStatus: MessageStatus?,
+    messageStatus: MessageState?,
     network: String?,
     secondsAgo: Long,
     onRing: () -> Unit,
@@ -316,68 +399,94 @@ private fun BeaconRow(
             onCancel = { composing = false },
         )
     }
-    Card(Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (beacon.canRing) "📱" else "💻", fontSize = 28.sp)
-            Spacer(Modifier.width(16.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(beacon.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                val details = buildList {
-                    if (beacon.model.isNotBlank() && beacon.model != beacon.name) add(beacon.model)
-                    if (network != null) add("via $network")
-                    add(if (secondsAgo <= 3) "just now" else "${secondsAgo}s ago")
-                }.joinToString("  ·  ")
-                Text(details, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (beacon.battery >= 0) BatteryBar(beacon.battery)
-                if (beacon.charging == true) {
-                    Text(
-                        "⚡ Connected to charger",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
-                        color = if (isSystemInDarkTheme()) Color(0xFF81C784) else Color(0xFF2E7D32),
-                    )
-                }
-                when (status) {
-                    RingStatus.Ringing -> Text("Ringing now…", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
-                    RingStatus.Failed -> Text("No answer, try again", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                    else -> Unit
-                }
-                when (messageStatus) {
-                    MessageStatus.Sending -> Text("Sending message…", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                    MessageStatus.Delivered -> Text(
-                        "✓ Message delivered",
-                        color = if (isSystemInDarkTheme()) Color(0xFF81C784) else Color(0xFF2E7D32),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    MessageStatus.Failed -> Text("Message not delivered, try again", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                    null -> Unit
-                }
-                if (beacon.canRing && !beacon.canMessage) {
-                    Text(
-                        "Update Layte Beacon on this phone to send it messages",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(if (beacon.canRing) "📱" else "💻", fontSize = 20.sp)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    beacon.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (beacon.battery >= 0) BatteryBadge(beacon.battery, charging = beacon.charging == true)
             }
-            Spacer(Modifier.width(12.dp))
-            if (beacon.canRing) {
-                OutlinedButton(
-                    onClick = { composing = true },
-                    enabled = beacon.canMessage && messageStatus != MessageStatus.Sending,
-                ) { Text("Message") }
-                Spacer(Modifier.width(8.dp))
+            val details = buildList {
+                if (beacon.model.isNotBlank() && beacon.model != beacon.name) add(beacon.model)
+                if (network != null) add(network)
+                add(if (secondsAgo <= 3) "just now" else "${secondsAgo}s ago")
+                if (beacon.canRing && !beacon.canMessage) add("update app for messages")
+            }.joinToString(" · ")
+            Text(
+                details,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            when (status) {
+                RingStatus.Ringing -> Text("Ringing now…", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
+                RingStatus.Failed -> Text("No answer, try again", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+                else -> Unit
             }
+            if (messageStatus != null) MessageStatusLine(messageStatus)
+        }
+        Spacer(Modifier.width(8.dp))
+        if (beacon.canRing) {
+            OutlinedButton(
+                onClick = { composing = true },
+                enabled = beacon.canMessage && messageStatus?.status != MessageStatus.Sending,
+                modifier = Modifier.height(CompactButtonHeight),
+                contentPadding = CompactButtonPadding,
+            ) { Text("Message") }
+            Spacer(Modifier.width(6.dp))
+        }
+        Box(Modifier.width(64.dp), contentAlignment = Alignment.Center) {
             when {
-                !beacon.canRing -> Text("Computer", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                status == RingStatus.Sending -> CircularProgressIndicator(Modifier.size(32.dp))
+                !beacon.canRing -> Text("PC", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                status == RingStatus.Sending -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                 status == RingStatus.Ringing -> Button(
                     onClick = onStop,
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.height(CompactButtonHeight).fillMaxWidth(),
+                    contentPadding = CompactButtonPadding,
                 ) { Text("Stop") }
-                else -> Button(onClick = onRing) { Text("Ring") }
+                else -> Button(
+                    onClick = onRing,
+                    modifier = Modifier.height(CompactButtonHeight).fillMaxWidth(),
+                    contentPadding = CompactButtonPadding,
+                ) { Text("Ring") }
             }
         }
+    }
+}
+
+/** How the last message to this phone is doing: sending, delivered / waiting for OK, seen, failed. */
+@Composable
+private fun MessageStatusLine(state: MessageState) {
+    val green = if (isSystemInDarkTheme()) Color(0xFF81C784) else Color(0xFF2E7D32)
+    val time = remember { DateTimeFormatter.ofPattern("h:mm a") }
+    val style = MaterialTheme.typography.labelSmall
+    when (state.status) {
+        MessageStatus.Sending -> Text("Sending message…", color = MaterialTheme.colorScheme.onSurfaceVariant, style = style)
+        MessageStatus.Delivered -> Text(
+            if (state.waitsForSeen) "✓ Message delivered · waiting for OK" else "✓ Message delivered",
+            color = green,
+            style = style,
+        )
+        MessageStatus.Seen -> Text(
+            "✓✓ Message seen at ${state.seenAt?.format(time) ?: "just now"}",
+            color = green,
+            fontWeight = FontWeight.Medium,
+            style = style,
+        )
+        MessageStatus.Failed -> Text("Message not delivered, try again", color = MaterialTheme.colorScheme.error, style = style)
     }
 }
 
@@ -416,23 +525,31 @@ private fun MessageDialog(phoneName: String, onSend: (String) -> Unit, onCancel:
     )
 }
 
+/** A short battery bar and the percentage, with ⚡ while charging. Fits next to the phone's name. */
 @Composable
-private fun BatteryBar(level: Int) {
+private fun BatteryBadge(level: Int, charging: Boolean) {
     val color = when {
         level <= 15 -> Color(0xFFD32F2F)
         level <= 30 -> Amber
         else -> Color(0xFF43A047)
     }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         LinearProgressIndicator(
             progress = { level / 100f },
-            modifier = Modifier.width(120.dp).height(8.dp),
+            modifier = Modifier.width(36.dp).height(6.dp),
             color = color,
             trackColor = MaterialTheme.colorScheme.surfaceVariant,
             gapSize = 0.dp,            // a plain solid bar, not Material 3's split style
             drawStopIndicator = {},
         )
-        Text("$level%", style = MaterialTheme.typography.bodySmall)
+        Text("$level%", style = MaterialTheme.typography.labelSmall)
+        if (charging) {
+            Text(
+                "⚡",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (isSystemInDarkTheme()) Color(0xFF81C784) else Color(0xFF2E7D32),
+            )
+        }
     }
 }
 
@@ -471,6 +588,48 @@ private fun OfflineCard(controller: BeaconController) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = notify, onCheckedChange = controller::setNotifyOffline)
                 Text("Notify me when a phone goes offline or comes back")
+            }
+        }
+    }
+}
+
+/** The message that pops up on a phone when its battery runs low, and its on/off switch. */
+@Composable
+private fun LowBatteryMessageCard(controller: BeaconController) {
+    val on by controller.lowBatteryMessageOn.collectAsState()
+    val saved by controller.lowBatteryMessage.collectAsState()
+    var text by remember(saved) { mutableStateOf(saved) }
+    val changed = text.trim() != saved && text.isNotBlank()
+
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Low battery message", style = MaterialTheme.typography.titleMedium)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = on, onCheckedChange = controller::setLowBatteryMessageOn)
+                Text("Pop up this message on a phone when its battery is low")
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.take(Protocol.MAX_TEXT) },
+                    enabled = on,
+                    minLines = 1,
+                    maxLines = 3,
+                    modifier = Modifier.weight(1f),
+                )
+                Button(onClick = { controller.setLowBatteryMessage(text) }, enabled = on && changed) { Text("Save") }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "It beeps on the phone until someone taps OK, even on Do Not Disturb. Each phone sends " +
+                        "its alert at the level set on that phone.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                if (on && saved != DesktopSettings.DEFAULT_LOW_BATTERY_MESSAGE) {
+                    TextButton(onClick = { controller.setLowBatteryMessage("") }) { Text("Reset to default") }
+                }
             }
         }
     }

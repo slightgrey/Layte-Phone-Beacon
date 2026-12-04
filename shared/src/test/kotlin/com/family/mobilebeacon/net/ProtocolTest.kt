@@ -139,6 +139,29 @@ class ProtocolTest {
         assertNull((Protocol.decode(old.toByteArray()) as Message.Here).messages)
     }
 
+    // ---- Seen receipts (1.10) --------------------------------------------------------------
+
+    @Test fun seenRoundTrip() {
+        val m = Message.Seen("m1", "p1")
+        assertEquals(m, roundTrip(m))
+    }
+
+    @Test fun seenNeedsMessageAndSender() {
+        listOf(
+            """{"app":"mobilebeacon","v":1,"t":"seen","from":"p1"}""",
+            """{"app":"mobilebeacon","v":1,"t":"seen","msg":"m1"}""",
+        ).forEach { assertNull(it, Protocol.decode(it.toByteArray())) }
+    }
+
+    @Test fun receiptsFlagRoundTripsAndIsNullFromOlderPhones() {
+        val m = Message.Here("p1", "Mia's phone", "Pixel", 55, messages = true, receipts = true)
+        assertEquals(m, roundTrip(m))
+        val v19 = """{"app":"mobilebeacon","v":1,"t":"here","id":"p1","name":"n","battery":5,"msgs":true}"""
+        val here = Protocol.decode(v19.toByteArray()) as Message.Here
+        assertEquals(true, here.messages)
+        assertNull(here.receipts)
+    }
+
     @Test fun nullAndWrongTypesAreRejectedNotCrashing() {
         listOf(
             """{"app":"mobilebeacon","t":"discover","from":null}""",

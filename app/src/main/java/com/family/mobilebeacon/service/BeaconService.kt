@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.net.InetAddress
 
 /**
  * Keeps the beacon alive in the background: runs the [BeaconResponder] and rings via [Ringer].
@@ -55,6 +56,10 @@ class BeaconService : Service() {
     private lateinit var responder: BeaconResponder
     private lateinit var batteryAlerter: LowBatteryAlerter
     private lateinit var flashAlerter: FlashAlerter
+    /** Which PC sent each recent flash message, to send its "seen" receipt when OK is tapped. */
+    private val flashSenders = object : LinkedHashMap<String, InetAddress>(8, 0.75f, false) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, InetAddress>?) = size > 8
+    }
 
     private var offNetworkWarning: Job? = null
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
@@ -93,13 +98,14 @@ class BeaconService : Service() {
                     charging = isPluggedIn(),
                     ringing = RingState.ringingFrom.value != null,
                     messages = true,
+                    receipts = true,
                 )
             },
             onRing = { from -> scope.launch { startRinging(from) } },
             onStop = { scope.launch { ringer.stop() } },
-            onBatteryLow = { fromId, fromName, level -> scope.launch { showBatteryAlert(fromId, fromName, level) } },
+            onBatteryLow = { fromId, fromName, level, _ ->scope.launch { showBatteryAlert(fromId, fromName, level) } },
             log = { Log.i("BeaconResponder", it) },
-            onFlash = { from, _, text -> scope.launch { showFlash(from, text) } },
+            onFlash = { from, msgId, text, sender -> scope.launch { showFlash(from, msgId, text, sender) } },
         )
         batteryAlerter = LowBatteryAlerter(
             context = this,
@@ -126,6 +132,10 @@ class BeaconService : Service() {
                 flashAlerter.stop()
                 getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_FLASH)
                 FlashState.dismiss() // closes the popup if OK was tapped on the notification
+                // Tell the PC its message was seen (only for OK, not for swiping it away).
+                val msgId = intent?.getStringExtra(EXTRA_MSG_ID)
+                val pc = msgId?.let { synchronized(flashSenders) { flashSenders.remove(it) } }
+                if (msgId != null && pc != null) scope.launch { responder.sendSeen(msgId, pc) }
             }
             ACTION_FLASH_DISMISSED -> flashAlerter.stop()
         }
@@ -335,15 +345,16 @@ class BeaconService : Service() {
      * A message from the PC: popup + pips until OK. Marked as an alarm so Do Not Disturb (with
      * its default "alarms allowed") neither silences the pips nor hides the popup.
      */
-    private fun showFlash(fromName: String, text: String) {
+    private fun showFlash(fromName: String, msgId: String, text: String, sender: InetAddress) {
+        synchronized(flashSenders) { flashSenders[msgId] = sender } // for the "seen" receipt on OK
         val from = fromName.ifBlank { "the PC" }
-        val popup = FlashMessageActivity.intent(this, from, text, System.currentTimeMillis())
+        val popup = FlashMessageActivity.intent(this, from, msgId, text, System.currentTimeMillis())
         val open = PendingIntent.getActivity(
             this, NOTIFICATION_FLASH, popup,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val ok = PendingIntent.getService(
-            this, NOTIFICATION_FLASH, flashOkIntent(this),
+            this, NOTIFICATION_FLASH, flashOkIntent(this, msgId),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val dismissed = PendingIntent.getService(
@@ -412,6 +423,7 @@ class BeaconService : Service() {
         private const val ACTION_STOP_RING = "com.family.mobilebeacon.STOP_RING"
         private const val ACTION_FLASH_OK = "com.family.mobilebeacon.FLASH_OK"
         private const val ACTION_FLASH_DISMISSED = "com.family.mobilebeacon.FLASH_DISMISSED"
+        private const val EXTRA_MSG_ID = "msg_id"
 
         private val _running = MutableStateFlow(false)
         /** True while the service is up and listening. */
@@ -428,8 +440,8 @@ class BeaconService : Service() {
         fun stopRingIntent(context: Context): Intent =
             Intent(context, BeaconService::class.java).setAction(ACTION_STOP_RING)
 
-        /** OK on a message from the PC: stop the pips and clear its notification. */
-        fun flashOkIntent(context: Context): Intent =
-            Intent(context, BeaconService::class.java).setAction(ACTION_FLASH_OK)
+        /** OK on message [msgId] from the PC: stop the pips, clear its notification, tell the PC. */
+        fun flashOkIntent(context: Context, msgId: String?): Intent =
+            Intent(context, BeaconService::class.java).setAction(ACTION_FLASH_OK).putExtra(EXTRA_MSG_ID, msgId)
     }
 }

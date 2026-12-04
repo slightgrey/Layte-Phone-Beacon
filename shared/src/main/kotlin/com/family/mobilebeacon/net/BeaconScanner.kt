@@ -19,6 +19,7 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.PortUnreachableException
+import java.net.SocketTimeoutException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -37,12 +38,17 @@ data class FoundBeacon(
     val ringing: Boolean? = null,
     /** Shows flash messages; null if the device doesn't report it (app before 1.9). */
     val messages: Boolean? = null,
+    /** Reports when OK is tapped on a flash message; null if the app is older than 1.10. */
+    val receipts: Boolean? = null,
 ) {
     /** Desktops listen for alerts but can't ring. */
     val canRing: Boolean get() = kind != Message.KIND_DESKTOP
 
     /** Phones from 1.9 show flash messages; older ones would silently drop them. */
     val canMessage: Boolean get() = messages == true
+
+    /** Phones from 1.10 say when their OK is tapped, so "Seen" can be shown. */
+    val sendsReceipts: Boolean get() = receipts == true
 
     /**
      * True if this device has reported "not ringing" in a reply that arrived well after we
@@ -146,24 +152,43 @@ class BeaconScanner(
         return sendWithAck(target) { msgId -> Message.BatteryLow(msgId, me, name, level) }
     }
 
-    /** Sends a flash message to [target]. Returns true if the phone acknowledged it. */
-    suspend fun sendFlash(target: FoundBeacon, text: String): Boolean {
+    /**
+     * Sends a flash message to [target]. Returns true if the phone acknowledged it. Its later
+     * "seen" receipt carries [msgId].
+     */
+    suspend fun sendFlash(target: FoundBeacon, text: String, msgId: String = UUID.randomUUID().toString()): Boolean =
+        sendFlash(target.address, text, msgId)
+
+    /**
+     * Sends a flash message straight to [address], e.g. a phone that just sent us its low-battery
+     * alert. Works even while not searching (then it uses a one-off socket).
+     */
+    suspend fun sendFlash(address: InetAddress, text: String, msgId: String = UUID.randomUUID().toString()): Boolean {
         val me = selfId()
         val name = selfName()
-        return sendWithAck(target) { msgId -> Message.Flash(msgId, me, name, text) }
+        return sendWithAck(address, msgId) { id -> Message.Flash(id, me, name, text) }
     }
 
-    private suspend fun sendWithAck(target: FoundBeacon, build: (msgId: String) -> Message): Boolean =
+    private suspend fun sendWithAck(
+        target: FoundBeacon,
+        msgId: String = UUID.randomUUID().toString(),
+        build: (msgId: String) -> Message,
+    ): Boolean = sendWithAck(target.address, msgId, build)
+
+    private suspend fun sendWithAck(
+        address: InetAddress,
+        msgId: String,
+        build: (msgId: String) -> Message,
+    ): Boolean =
         withContext(Dispatchers.IO) {
-            val s = socket ?: return@withContext false
-            val msgId = UUID.randomUUID().toString()
             val bytes = Protocol.encode(build(msgId))
+            val s = socket ?: return@withContext sendWithAckOnce(address, bytes, msgId)
             val ack = CompletableDeferred<Unit>()
             pendingAcks[msgId] = ack
             try {
                 repeat(COMMAND_ATTEMPTS) {
                     try {
-                        s.send(DatagramPacket(bytes, bytes.size, target.address, BEACON_PORT))
+                        s.send(DatagramPacket(bytes, bytes.size, address, BEACON_PORT))
                     } catch (e: IOException) {
                         log("Command send failed: ${e.message}")
                     }
@@ -174,6 +199,43 @@ class BeaconScanner(
                 pendingAcks.remove(msgId)
             }
         }
+
+    /**
+     * Not searching right now (e.g. the desktop in the tray with offline alerts off), so there's
+     * no socket or receive loop: send from a one-off socket and listen for the ACK on it.
+     */
+    private fun sendWithAckOnce(address: InetAddress, bytes: ByteArray, msgId: String): Boolean = try {
+        DatagramSocket().use { s ->
+            val buffer = ByteArray(Protocol.MAX_PACKET)
+            repeat(COMMAND_ATTEMPTS) {
+                try {
+                    s.send(DatagramPacket(bytes, bytes.size, address, BEACON_PORT))
+                } catch (e: IOException) {
+                    log("Command send failed: ${e.message}")
+                }
+                val deadline = System.currentTimeMillis() + COMMAND_RETRY_MS
+                while (true) {
+                    val left = deadline - System.currentTimeMillis()
+                    if (left <= 0) break
+                    s.soTimeout = left.toInt()
+                    val packet = DatagramPacket(buffer, buffer.size)
+                    try {
+                        s.receive(packet)
+                    } catch (_: SocketTimeoutException) {
+                        break
+                    } catch (_: PortUnreachableException) {
+                        continue
+                    }
+                    val m = Protocol.decode(packet.data, packet.length)
+                    if (m is Message.Ack && m.msgId == msgId) return true
+                }
+            }
+            false
+        }
+    } catch (e: IOException) {
+        log("Could not open a socket to send: ${e.message}")
+        false
+    }
 
     /**
      * Broadcast every round (cheap, reaches awake phones at once). The direct sweep of every
@@ -217,7 +279,7 @@ class BeaconScanner(
     private fun upsert(here: Message.Here, address: InetAddress) {
         val found = FoundBeacon(
             here.id, here.name, here.model, here.battery, address, System.currentTimeMillis(),
-            here.kind, here.charging, here.ringing, here.messages,
+            here.kind, here.charging, here.ringing, here.messages, here.receipts,
         )
         _beacons.update { list ->
             (list.filterNot { it.id == here.id } + found).sortedBy { it.name.lowercase() }

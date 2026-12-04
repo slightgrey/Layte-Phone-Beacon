@@ -34,6 +34,8 @@ sealed class Message {
         val ringing: Boolean? = null,
         /** Can show flash messages (1.9+); null from older apps, which would drop them. */
         val messages: Boolean? = null,
+        /** Sends [Seen] when a flash message's OK is tapped (1.10+); null from older apps. */
+        val receipts: Boolean? = null,
     ) : Message()
 
     /** Searcher → beacon: start ringing. [fromName] is shown on the ringing device. */
@@ -47,6 +49,12 @@ sealed class Message {
 
     /** PC → phone: show [text] in a popup until someone taps OK. */
     data class Flash(val msgId: String, val fromId: String, val fromName: String, val text: String) : Message()
+
+    /**
+     * Phone → the PC's [BEACON_PORT]: OK was tapped on flash message [msgId]. Sent a few times
+     * without waiting for an ack; the PC ignores repeats.
+     */
+    data class Seen(val msgId: String, val fromId: String) : Message()
 
     /** Receiver → sender: command [msgId] was received. */
     data class Ack(val msgId: String, val id: String) : Message()
@@ -91,6 +99,10 @@ object Protocol {
                     message.charging?.let { put("charging", it) }
                     message.ringing?.let { put("ringing", it) }
                     message.messages?.let { put("msgs", it) }
+                    message.receipts?.let { put("rcpt", it) }
+                }
+                is Message.Seen -> {
+                    put("t", "seen"); put("msg", message.msgId); put("from", message.fromId)
                 }
                 is Message.Flash -> {
                     put("t", "flash"); put("msg", message.msgId); put("from", message.fromId)
@@ -132,7 +144,9 @@ object Protocol {
                     charging = json.bool("charging"),
                     ringing = json.bool("ringing"),
                     messages = json.bool("msgs"),
+                    receipts = json.bool("rcpt"),
                 )
+                "seen" -> Message.Seen(json.req("msg"), json.req("from"))
                 "flash" -> Message.Flash(
                     msgId = json.req("msg"),
                     fromId = json.req("from"),

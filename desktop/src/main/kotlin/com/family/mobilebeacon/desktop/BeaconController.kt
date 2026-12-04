@@ -20,15 +20,30 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.awt.Toolkit
+import java.net.InetAddress
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.UUID
 
 enum class RingStatus { Idle, Sending, Ringing, Failed }
 
-/** Progress of a flash message to one phone. Cleared a few seconds after it finishes. */
-enum class MessageStatus { Sending, Delivered, Failed }
+enum class MessageStatus { Sending, Delivered, Seen, Failed }
+
+/**
+ * The last flash message sent to one phone. "Delivered" stays (waiting for OK) when the phone
+ * sends receipts, and "Seen" stays until the next message; the others clear after a few seconds.
+ */
+data class MessageState(
+    val status: MessageStatus,
+    val msgId: String,
+    val phoneName: String,
+    val text: String,
+    /** The phone reports when OK is tapped (1.10+), so "Delivered" means "waiting for OK". */
+    val waitsForSeen: Boolean,
+    val seenAt: LocalTime? = null,
+)
 
 /** A "please charge me" message received from a phone. */
 data class BatteryAlert(val fromId: String, val name: String, val level: Int, val time: LocalTime)
@@ -67,8 +82,9 @@ class BeaconController(
     /** When each phone acknowledged our RING, to notice when it stops ringing elsewhere. */
     private val rangAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
-    private val _messageStatus = MutableStateFlow<Map<String, MessageStatus>>(emptyMap())
-    val messageStatus: StateFlow<Map<String, MessageStatus>> = _messageStatus.asStateFlow()
+    private val _messageStatus = MutableStateFlow<Map<String, MessageState>>(emptyMap())
+    /** The last flash message per phone id. */
+    val messageStatus: StateFlow<Map<String, MessageState>> = _messageStatus.asStateFlow()
     private val messageClearJobs = mutableMapOf<String, Job>()
 
     private val scanner = BeaconScanner(
@@ -88,14 +104,16 @@ class BeaconController(
             notify("$from is looking for this PC", "Someone rang \"${_name.value}\" from their phone.", true)
         },
         onStop = {},
-        onBatteryLow = { fromId, fromName, level ->
+        onBatteryLow = { fromId, fromName, level, sender ->
             val name = fromName.ifBlank { "A phone" }
             _alerts.update { (listOf(BatteryAlert(fromId, name, level, LocalTime.now())) + it).take(MAX_ALERTS) }
             notify("$name is at $level%", "Please charge $name.", true)
+            sendLowBatteryMessage(fromId, name, sender)
         },
         log = ::log,
         reuseAddress = false, // on Windows, reuse would let two copies share the port silently
         onBound = { _listening.value = it },
+        onSeen = ::onMessageSeen,
     )
 
     // ---- Offline phones ---------------------------------------------------------------------
@@ -277,19 +295,79 @@ class BeaconController(
     }
 
     /** Sends a flash message that pops up on [beacon] until someone taps OK. */
-    fun sendMessage(beacon: FoundBeacon, text: String) {
-        val id = beacon.id
+    fun sendMessage(beacon: FoundBeacon, text: String) =
+        sendMessage(beacon.id, beacon.name, beacon.address, text, beacon.sendsReceipts)
+
+    private fun sendMessage(id: String, name: String, address: InetAddress, text: String, receipts: Boolean) {
+        val msgId = UUID.randomUUID().toString()
         synchronized(messageClearJobs) { messageClearJobs.remove(id) }?.cancel()
-        _messageStatus.update { it + (id to MessageStatus.Sending) }
-        scope.launch {
-            val acked = scanner.sendFlash(beacon, text)
-            _messageStatus.update { it + (id to if (acked) MessageStatus.Delivered else MessageStatus.Failed) }
-            val clear = launch {
-                delay(MESSAGE_STATUS_MS)
-                _messageStatus.update { it - id }
-            }
-            synchronized(messageClearJobs) { messageClearJobs[id] = clear }
+        _messageStatus.update {
+            it + (id to MessageState(MessageStatus.Sending, msgId, name, text, receipts))
         }
+        scope.launch {
+            val acked = scanner.sendFlash(address, text, msgId)
+            _messageStatus.update { map ->
+                val current = map[id]
+                // A newer message replaced this one, or the receipt already came in: leave it.
+                if (current?.msgId != msgId || current.status == MessageStatus.Seen) map
+                else map + (id to current.copy(status = if (acked) MessageStatus.Delivered else MessageStatus.Failed))
+            }
+            // "Delivered" stays while we wait for OK; everything else fades after a few seconds.
+            if (!acked || !receipts) clearMessageLater(id, msgId)
+        }
+    }
+
+    // ---- Automatic low-battery message ------------------------------------------------------
+
+    private val _lowBatteryMessageOn = MutableStateFlow(settings.lowBatteryMessageOn)
+    /** Pop up [lowBatteryMessage] on a phone as soon as it says its battery is low. */
+    val lowBatteryMessageOn: StateFlow<Boolean> = _lowBatteryMessageOn.asStateFlow()
+
+    private val _lowBatteryMessage = MutableStateFlow(settings.lowBatteryMessage)
+    val lowBatteryMessage: StateFlow<String> = _lowBatteryMessage.asStateFlow()
+
+    fun setLowBatteryMessageOn(on: Boolean) {
+        settings.lowBatteryMessageOn = on
+        _lowBatteryMessageOn.value = on
+    }
+
+    /** Saves the low-battery message; blank goes back to the default. */
+    fun setLowBatteryMessage(text: String) {
+        settings.lowBatteryMessage = text
+        _lowBatteryMessage.value = settings.lowBatteryMessage
+    }
+
+    /**
+     * A phone said its battery is low: pop the low-battery message up on it. Sent straight back
+     * to the address the alert came from, so it works even while the PC isn't searching.
+     */
+    private fun sendLowBatteryMessage(phoneId: String, phoneName: String, address: InetAddress) {
+        if (!_lowBatteryMessageOn.value) return
+        val known = beacons.value.firstOrNull { it.id == phoneId }
+        if (known != null && !known.canMessage) return // a phone app before 1.9 can't show messages
+        sendMessage(phoneId, phoneName, address, _lowBatteryMessage.value, known?.sendsReceipts ?: false)
+    }
+
+    /** A phone tapped OK on [msgId]: show "Seen at …" and say so in a notification. */
+    private fun onMessageSeen(fromId: String, msgId: String) {
+        val current = _messageStatus.value[fromId]
+        if (current?.msgId != msgId || current.status == MessageStatus.Seen) return // an older message
+        synchronized(messageClearJobs) { messageClearJobs.remove(fromId) }?.cancel()
+        val seen = current.copy(status = MessageStatus.Seen, seenAt = LocalTime.now())
+        _messageStatus.update { map -> if (map[fromId]?.msgId == msgId) map + (fromId to seen) else map }
+        val excerpt = current.text.replace('\n', ' ').let { if (it.length > 60) it.take(57) + "…" else it }
+        notify("${current.phoneName} saw your message", "OK was tapped on \"$excerpt\".", false)
+    }
+
+    private fun clearMessageLater(id: String, msgId: String) {
+        val clear = scope.launch {
+            delay(MESSAGE_STATUS_MS)
+            _messageStatus.update { map ->
+                val current = map[id]
+                if (current?.msgId == msgId && current.status != MessageStatus.Seen) map - id else map
+            }
+        }
+        synchronized(messageClearJobs) { messageClearJobs.put(id, clear) }?.cancel()
     }
 
     private fun resetLater(id: String, afterMs: Long) {

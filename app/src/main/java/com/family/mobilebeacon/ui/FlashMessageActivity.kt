@@ -69,7 +69,8 @@ class FlashMessageActivity : ComponentActivity() {
     }
 
     private fun acknowledge() {
-        startService(BeaconService.flashOkIntent(this))
+        // The message on screen (the newest, if several came in) is the one marked as seen.
+        startService(BeaconService.flashOkIntent(this, intent.getStringExtra(EXTRA_MSG_ID)))
         finish()
     }
 
@@ -141,11 +142,13 @@ class FlashMessageActivity : ComponentActivity() {
         private const val EXTRA_FROM = "from"
         private const val EXTRA_TEXT = "text"
         private const val EXTRA_TIME = "time"
+        private const val EXTRA_MSG_ID = "msg_id"
 
-        fun intent(context: Context, from: String, text: String, time: Long): Intent =
+        fun intent(context: Context, from: String, msgId: String, text: String, time: Long): Intent =
             Intent(context, FlashMessageActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra(EXTRA_FROM, from)
+                .putExtra(EXTRA_MSG_ID, msgId)
                 .putExtra(EXTRA_TEXT, text)
                 .putExtra(EXTRA_TIME, time)
     }
